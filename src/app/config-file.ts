@@ -1,3 +1,4 @@
+import { isLocalDateTime, isOrderedInterval } from "../domain/local-time";
 import type { Config, Group, Permission, Service, User } from "../domain/model";
 
 // Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
@@ -6,8 +7,12 @@ import type { Config, Group, Permission, Service, User } from "../domain/model";
 //     "users": [{ "id", "name", "groupIds": [groupId] }],
 //     "groups": [{ "id", "name" }],
 //     "services": [{ "id", "name" }],
-//     "permissions": [{ "id", "subject": { "type": "user" | "group", "id" }, "serviceId" }]
+//     "permissions": [{ "id", "subject": { "type": "user" | "group", "id" }, "serviceId",
+//                       "startsAt"?, "expiresAt"? }]
 //   }
+// Необязательные startsAt и expiresAt — местное время "ГГГГ-ММ-ДДTЧЧ:ММ", интервал [startsAt,
+// expiresAt). Нет поля или null — нет границы; в экспорт отсутствующая граница не пишется. Если
+// заданы обе, начало строго раньше окончания (docs/adr/0001-temporary-permission-interval.md).
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
 // существующие записи, иначе файл отвергается целиком. Неизвестные поля игнорируются: новые
 // поля добавляются как необязательные, версия растёт только при несовместимой правке.
@@ -86,6 +91,24 @@ const readUser = (item: Json, where: string, errors: string[]): User => {
   };
 };
 
+/** Граница интервала: поля нет или `null` — границы нет; иначе строка `ГГГГ-ММ-ДДTЧЧ:ММ`. */
+const readBoundary = (
+  item: Json,
+  field: "startsAt" | "expiresAt",
+  where: string,
+  errors: string[],
+): string | undefined => {
+  const value = item[field];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!isLocalDateTime(value)) {
+    errors.push(`${where}: поле ${field} должно иметь вид ГГГГ-ММ-ДДTЧЧ:ММ`);
+    return undefined;
+  }
+  return value;
+};
+
 const readPermission = (item: Json, where: string, errors: string[]): Permission | null => {
   const { subject } = item;
   if (!isObject(subject)) {
@@ -96,10 +119,18 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     errors.push(`${where}: тип субъекта должен быть user или group`);
     return null;
   }
+  const startsAt = readBoundary(item, "startsAt", where, errors);
+  const expiresAt = readBoundary(item, "expiresAt", where, errors);
+  if (!isOrderedInterval({ startsAt, expiresAt })) {
+    errors.push(`${where}: начало интервала должно быть раньше окончания`);
+  }
   return {
     id: readText(item, "id", where, errors),
     subject: { type: subject.type, id: readText(subject, "id", `${where}.subject`, errors) },
     serviceId: readText(item, "serviceId", where, errors),
+    // Отсутствующая граница не создаёт ключа, чтобы экспорт постоянных разрешений не менялся.
+    ...(startsAt === undefined ? {} : { startsAt }),
+    ...(expiresAt === undefined ? {} : { expiresAt }),
   };
 };
 

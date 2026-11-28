@@ -1,3 +1,4 @@
+import { isWithinInterval, toLocalDateTime } from "./local-time";
 import type { Config } from "./model";
 
 export type AccessQuery = {
@@ -16,8 +17,11 @@ export type AccessResult = { granted: boolean; sources: AccessSource[] };
 export const calculateAccess = (config: Config, query: AccessQuery): AccessResult => {
   const user = config.users.find((candidate) => candidate.id === query.userId);
   const groupIds = user?.groupIds ?? [];
+  // Границы минутные, поэтому момент сравнивается с ними местным временем до минуты.
+  const moment = toLocalDateTime(query.at);
   const forService = config.permissions.filter(
-    (permission) => permission.serviceId === query.serviceId,
+    (permission) =>
+      permission.serviceId === query.serviceId && isWithinInterval(permission, moment),
   );
 
   const direct: AccessSource[] = forService

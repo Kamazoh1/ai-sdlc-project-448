@@ -41,6 +41,60 @@ describe("добавление разрешения", () => {
   });
 });
 
+describe("выдача разрешения с интервалом", () => {
+  const vera = { type: "user", id: "vera" } as const;
+  const march = { startsAt: "2026-03-01T09:00", expiresAt: "2026-03-15T18:00" };
+
+  it("выдаёт временное разрешение рядом с постоянным на тот же сервис", () => {
+    const next = addPermission(seedConfig, { type: "user", id: "anna" }, "ledger", march);
+
+    expect(next.permissions).toHaveLength(seedConfig.permissions.length + 1);
+    expect(next.permissions.at(-1)).toEqual({
+      id: "p6",
+      subject: { type: "user", id: "anna" },
+      serviceId: "ledger",
+      ...march,
+    });
+  });
+
+  it("не создаёт дубль разрешения с тем же интервалом", () => {
+    const once = addPermission(seedConfig, vera, "ledger", march);
+
+    expect(addPermission(once, vera, "ledger", { ...march })).toBe(once);
+  });
+
+  it("выдаёт как новое разрешение с другим интервалом", () => {
+    const once = addPermission(seedConfig, vera, "ledger", march);
+    const twice = addPermission(once, vera, "ledger", { ...march, expiresAt: "2026-03-20T18:00" });
+
+    expect(twice.permissions).toHaveLength(seedConfig.permissions.length + 2);
+  });
+
+  it("не путает разрешение с одной границей с постоянным", () => {
+    const permanent = addPermission(seedConfig, vera, "ledger", {});
+    const onlyEnd = addPermission(permanent, vera, "ledger", { expiresAt: "2026-03-15T18:00" });
+
+    expect(onlyEnd.permissions).toHaveLength(seedConfig.permissions.length + 2);
+    expect(onlyEnd.permissions.at(-1)).not.toHaveProperty("startsAt");
+    expect(onlyEnd.permissions.at(-1)?.expiresAt).toBe("2026-03-15T18:00");
+  });
+
+  it("с пустым интервалом выдаёт постоянное разрешение без ключей границ", () => {
+    const next = addPermission(seedConfig, vera, "ledger", {});
+
+    expect(next.permissions.at(-1)).toEqual({ id: "p6", subject: vera, serviceId: "ledger" });
+  });
+
+  it("оставляет прежние записи равными прежним", () => {
+    const next = addPermission(seedConfig, vera, "ledger", march);
+
+    expect(next.permissions.slice(0, 5)).toEqual(seedConfig.permissions);
+    expect(next.users).toBe(seedConfig.users);
+    expect(next.groups).toBe(seedConfig.groups);
+    expect(next.services).toBe(seedConfig.services);
+  });
+});
+
 describe("отзыв разрешения", () => {
   it("убирает только выбранное разрешение", () => {
     const next = removePermission(seedConfig, "p1");
