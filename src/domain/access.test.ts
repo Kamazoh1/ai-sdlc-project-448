@@ -69,7 +69,7 @@ describe("calculateAccess", () => {
     expect(result.granted).toBe(false);
   });
 
-  it("принимает момент расчёта параметром и даёт тот же ответ в любое время", () => {
+  it("для постоянных разрешений даёт тот же ответ в любой момент расчёта", () => {
     const early = calculateAccess(config, {
       userId: "boris",
       serviceId: "ledger",
@@ -81,6 +81,118 @@ describe("calculateAccess", () => {
       at: new Date("2040-01-01T00:00:00Z"),
     });
 
+    expect(config.permissions.every((p) => !p.startsAt && !p.expiresAt)).toBe(true);
     expect(early).toEqual(late);
+  });
+});
+
+describe("calculateAccess с интервалом действия", () => {
+  const base: Config = { ...config, permissions: [] };
+  const withPermissions = (...permissions: Config["permissions"]): Config => ({
+    ...base,
+    permissions,
+  });
+  const temporary = {
+    id: "t1",
+    subject: { type: "user", id: "vera" },
+    serviceId: "ledger",
+    startsAt: "2026-03-01T09:00",
+    expiresAt: "2026-03-15T18:00",
+  } as const;
+  const veraLedger = (target: Config, at: Date) =>
+    calculateAccess(target, { userId: "vera", serviceId: "ledger", at });
+
+  it("даёт доступ внутри интервала", () => {
+    expect(veraLedger(withPermissions(temporary), new Date(2026, 2, 10, 12, 0))).toEqual({
+      granted: true,
+      sources: [{ kind: "direct", permissionId: "t1" }],
+    });
+  });
+
+  it("не даёт доступ до начала интервала", () => {
+    expect(veraLedger(withPermissions(temporary), new Date(2026, 2, 1, 8, 59))).toEqual({
+      granted: false,
+      sources: [],
+    });
+  });
+
+  it("включает начало интервала", () => {
+    expect(veraLedger(withPermissions(temporary), new Date(2026, 2, 1, 9, 0))).toEqual({
+      granted: true,
+      sources: [{ kind: "direct", permissionId: "t1" }],
+    });
+  });
+
+  it("не включает окончание интервала", () => {
+    expect(veraLedger(withPermissions(temporary), new Date(2026, 2, 15, 18, 0))).toEqual({
+      granted: false,
+      sources: [],
+    });
+  });
+
+  it("не даёт доступ после окончания интервала", () => {
+    expect(veraLedger(withPermissions(temporary), new Date(2026, 3, 1, 0, 0))).toEqual({
+      granted: false,
+      sources: [],
+    });
+  });
+
+  it("с одним началом действует с этого момента без окончания", () => {
+    const onlyStart = withPermissions({
+      id: "t1",
+      subject: { type: "user", id: "vera" },
+      serviceId: "ledger",
+      startsAt: "2026-03-01T09:00",
+    });
+
+    expect(veraLedger(onlyStart, new Date(2026, 1, 28, 23, 59)).granted).toBe(false);
+    expect(veraLedger(onlyStart, new Date(2040, 0, 1, 0, 0)).granted).toBe(true);
+  });
+
+  it("с одним окончанием действует на любой момент строго раньше него", () => {
+    const onlyEnd = withPermissions({
+      id: "t1",
+      subject: { type: "user", id: "vera" },
+      serviceId: "ledger",
+      expiresAt: "2026-03-15T18:00",
+    });
+
+    expect(veraLedger(onlyEnd, new Date(2020, 0, 1, 0, 0)).granted).toBe(true);
+    expect(veraLedger(onlyEnd, new Date(2026, 2, 15, 18, 0)).granted).toBe(false);
+  });
+
+  it("даёт участнику группы доступ по временному разрешению группы только внутри интервала", () => {
+    const groupTemporary = withPermissions({
+      id: "t2",
+      subject: { type: "group", id: "support" },
+      serviceId: "ledger",
+      startsAt: "2026-03-01T09:00",
+      expiresAt: "2026-03-15T18:00",
+    });
+    const borisAt = (at: Date) =>
+      calculateAccess(groupTemporary, { userId: "boris", serviceId: "ledger", at });
+
+    expect(borisAt(new Date(2026, 2, 10, 12, 0)).sources).toEqual([
+      { kind: "group", permissionId: "t2", groupId: "support" },
+    ]);
+    expect(borisAt(new Date(2026, 2, 20, 12, 0))).toEqual({ granted: false, sources: [] });
+  });
+
+  it("оставляет постоянный источник после окончания временного", () => {
+    const both = withPermissions(
+      { id: "p1", subject: { type: "user", id: "boris" }, serviceId: "ledger" },
+      { ...temporary, subject: { type: "user", id: "boris" } },
+    );
+    const borisAt = (at: Date) =>
+      calculateAccess(both, { userId: "boris", serviceId: "ledger", at });
+
+    expect(borisAt(new Date(2026, 2, 10, 12, 0)).sources).toEqual([
+      { kind: "direct", permissionId: "p1" },
+      { kind: "direct", permissionId: "t1" },
+    ]);
+    expect(borisAt(new Date(2026, 2, 20, 12, 0))).toEqual({
+      granted: true,
+      sources: [{ kind: "direct", permissionId: "p1" }],
+    });
   });
 });

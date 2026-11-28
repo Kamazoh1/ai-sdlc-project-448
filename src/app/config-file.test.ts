@@ -40,7 +40,97 @@ describe("экспорт и импорт конфигурации", () => {
   });
 });
 
+describe("интервал разрешения в файле", () => {
+  const temporary = {
+    ...seedConfig,
+    permissions: [
+      ...seedConfig.permissions,
+      {
+        id: "t1",
+        subject: { type: "user" as const, id: "vera" },
+        serviceId: "ledger",
+        startsAt: "2026-03-01T09:00",
+        expiresAt: "2026-03-15T18:00",
+      },
+    ],
+  };
+
+  it("возвращает временное разрешение после экспорта и импорта и не меняет версию", () => {
+    const text = exportConfig(temporary);
+
+    expect(JSON.parse(text).version).toBe(1);
+    expect(parseConfigFile(text)).toEqual({ ok: true, config: temporary });
+  });
+
+  it("считает null отсутствием границы", () => {
+    const result = parseWith((file) => {
+      file.permissions[0].startsAt = null;
+      file.permissions[0].expiresAt = "2026-03-15T18:00";
+    });
+
+    expect(result.ok).toBe(true);
+    const permission = result.ok ? result.config.permissions[0] : undefined;
+    expect(permission).toEqual({ ...seedConfig.permissions[0], expiresAt: "2026-03-15T18:00" });
+    expect(permission).not.toHaveProperty("startsAt");
+  });
+
+  it("не пишет границы у постоянных разрешений", () => {
+    const file = JSON.parse(exportConfig(seedConfig));
+
+    for (const permission of file.permissions) {
+      expect(permission).not.toHaveProperty("startsAt");
+      expect(permission).not.toHaveProperty("expiresAt");
+    }
+  });
+});
+
 describe("проверка файла импорта", () => {
+  it("отвергает границу-число", () => {
+    expect(errorsOf(parseWith((file) => (file.permissions[0].startsAt = 5)))).toEqual([
+      "permissions[0]: поле startsAt должно иметь вид ГГГГ-ММ-ДДTЧЧ:ММ",
+    ]);
+  });
+
+  it.each(["2026-03-15", "2026-03-15T18:00:00", "2026-03-15T18:00Z", ""])(
+    "отвергает границу неверного вида %j",
+    (value) => {
+      expect(errorsOf(parseWith((file) => (file.permissions[0].expiresAt = value)))).toEqual([
+        "permissions[0]: поле expiresAt должно иметь вид ГГГГ-ММ-ДДTЧЧ:ММ",
+      ]);
+    },
+  );
+
+  it.each(["2026-02-30T09:00", "2026-03-01T24:00"])(
+    "отвергает несуществующую дату или время %j",
+    (value) => {
+      expect(errorsOf(parseWith((file) => (file.permissions[0].startsAt = value)))).toEqual([
+        "permissions[0]: поле startsAt должно иметь вид ГГГГ-ММ-ДДTЧЧ:ММ",
+      ]);
+    },
+  );
+
+  it("отвергает начало позже окончания", () => {
+    const result = parseWith((file) => {
+      file.permissions[1].startsAt = "2026-03-15T18:00";
+      file.permissions[1].expiresAt = "2026-03-01T09:00";
+    });
+
+    expect(errorsOf(result)).toEqual([
+      "permissions[1]: начало интервала должно быть раньше окончания",
+    ]);
+  });
+
+  it("отвергает начало, совпадающее с окончанием", () => {
+    const result = parseWith((file) => {
+      file.permissions[0].startsAt = "2026-03-01T09:00";
+      file.permissions[0].expiresAt = "2026-03-01T09:00";
+    });
+
+    expect(errorsOf(result)).toEqual([
+      "permissions[0]: начало интервала должно быть раньше окончания",
+    ]);
+  });
+
   it("отвергает текст, который не разбирается как JSON", () => {
     expect(errorsOf(parseConfigFile("{oops"))).toEqual(["Файл не разбирается как JSON"]);
   });

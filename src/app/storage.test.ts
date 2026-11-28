@@ -52,4 +52,12 @@ describe("хранение конфигурации в браузере", () => 
 
     expect(loadConfig(storage)).toEqual(seedConfig);
   });
+
+  it("возвращается к учебным данным, если у сохранённого разрешения несуществующая дата", () => {
+    const file = JSON.parse(exportConfig(seedConfig));
+    file.permissions[0].startsAt = "2026-02-30T09:00";
+    storage.setItem(STORAGE_KEY, JSON.stringify(file));
+
+    expect(loadConfig(storage)).toEqual(seedConfig);
+  });
 });

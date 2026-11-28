@@ -1,4 +1,4 @@
-import type { Config, Subject } from "../domain/model";
+import type { Config, Interval, Subject } from "../domain/model";
 
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
@@ -12,10 +12,22 @@ const nextPermissionId = (config: Config): string => {
   return `p${number}`;
 };
 
-/** Выдаёт постоянное разрешение. Если такое уже есть, конфигурация не меняется. */
-export const addPermission = (config: Config, subject: Subject, serviceId: string): Config => {
+/**
+ * Выдаёт разрешение с интервалом (без границ — постоянное). Дубликат — тот же субъект, сервис и те
+ * же границы, где отсутствие границы равно только отсутствию; на дубликат конфигурация не меняется.
+ */
+export const addPermission = (
+  config: Config,
+  subject: Subject,
+  serviceId: string,
+  { startsAt, expiresAt }: Interval = {},
+): Config => {
   const exists = config.permissions.some(
-    (permission) => sameSubject(permission.subject, subject) && permission.serviceId === serviceId,
+    (permission) =>
+      sameSubject(permission.subject, subject) &&
+      permission.serviceId === serviceId &&
+      permission.startsAt === startsAt &&
+      permission.expiresAt === expiresAt,
   );
   if (exists) {
     return config;
@@ -24,7 +36,14 @@ export const addPermission = (config: Config, subject: Subject, serviceId: strin
     ...config,
     permissions: [
       ...config.permissions,
-      { id: nextPermissionId(config), subject: { ...subject }, serviceId },
+      {
+        id: nextPermissionId(config),
+        subject: { ...subject },
+        serviceId,
+        // Отсутствующая граница не создаёт ключа: запись совпадает с прочитанной из файла.
+        ...(startsAt === undefined ? {} : { startsAt }),
+        ...(expiresAt === undefined ? {} : { expiresAt }),
+      },
     ],
   };
 };

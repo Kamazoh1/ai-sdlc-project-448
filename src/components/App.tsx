@@ -1,4 +1,4 @@
-import { Container, List, NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import { Container, List, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
 import { useSimulator } from "../app";
 import type { AccessSource, Config } from "../app";
@@ -14,13 +14,30 @@ const describeSource = (source: AccessSource, config: Config): string => {
 };
 
 export const App = () => {
-  const { config, checkAccess, grantPermission, revokePermission, exportJson, importJson } =
-    useSimulator();
+  const {
+    config,
+    defaultEvaluationTime,
+    checkAccess,
+    grantPermission,
+    revokePermission,
+    exportJson,
+    importJson,
+  } = useSimulator();
   const [groupId, setGroupId] = useState("");
   const [userId, setUserId] = useState("");
   const [serviceId, setServiceId] = useState("");
+  const [evaluationTime, setEvaluationTime] = useState(defaultEvaluationTime);
 
-  const result = userId && serviceId ? checkAccess(userId, serviceId) : null;
+  const selected = userId !== "" && serviceId !== "";
+  // null от checkAccess — момент расчёта не задан.
+  const result = selected ? checkAccess(userId, serviceId, evaluationTime) : null;
+  const answer = !selected
+    ? "Выберите сотрудника и сервис"
+    : result === null
+      ? "Укажите момент расчёта"
+      : result.granted
+        ? "Доступ есть"
+        : "Доступа нет";
   const visibleUsers =
     groupId === "" ? config.users : config.users.filter((user) => user.groupIds.includes(groupId));
 
@@ -67,13 +84,16 @@ export const App = () => {
             ...config.services.map((service) => ({ value: service.id, label: service.name })),
           ]}
         />
+        <TextInput
+          type="datetime-local"
+          label="Момент расчёта"
+          data-testid="evaluation-time"
+          value={evaluationTime}
+          onChange={(event) => setEvaluationTime(event.currentTarget.value)}
+        />
         <Paper withBorder p="md">
           <Text data-testid="access-result" fw={600}>
-            {result === null
-              ? "Выберите сотрудника и сервис"
-              : result.granted
-                ? "Доступ есть"
-                : "Доступа нет"}
+            {answer}
           </Text>
           {result?.granted && (
             <List data-testid="access-sources" mt="sm">
