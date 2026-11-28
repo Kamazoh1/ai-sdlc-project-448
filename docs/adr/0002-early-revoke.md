@@ -2,7 +2,7 @@
 
 - Статус: принято
 - Дата: 2026-11-28
-- Изменение: `openspec/changes/early-revoke`
+- Изменение: `openspec/changes/archive/2026-11-29-early-revoke`
 
 ## Контекст
 
@@ -87,5 +87,5 @@
 
 ## Где закреплено
 
-- Требования: `openspec/changes/early-revoke/specs/access-calculation/spec.md` (решение 1), `permission-management/spec.md` (решения 2–5), `config-import/spec.md` (решение 2) и `access-check-screen/spec.md` (решения 1 и 3).
-- Как это реализуется: `openspec/changes/early-revoke/design.md`.
+- Требования: `openspec/changes/archive/2026-11-29-early-revoke/specs/access-calculation/spec.md` (решение 1), `permission-management/spec.md` (решения 2–5), `config-import/spec.md` (решение 2) и `access-check-screen/spec.md` (решения 1 и 3).
+- Как это реализуется: `openspec/changes/archive/2026-11-29-early-revoke/design.md`.
