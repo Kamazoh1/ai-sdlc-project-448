@@ -2,7 +2,7 @@
 
 - Статус: принято
 - Дата: 2026-11-28
-- Изменение: `openspec/changes/temporary-access`
+- Изменение: `openspec/changes/archive/2026-11-28-temporary-access`
 
 ## Контекст
 
@@ -101,5 +101,5 @@
 
 ## Где закреплено
 
-- Требования: `openspec/changes/temporary-access/specs/access-calculation/spec.md` (решения 1 и 4), `config-import/spec.md` (решение 3) и `permission-management/spec.md` (решения 1 и 4).
-- Как это реализуется: `openspec/changes/temporary-access/design.md`.
+- Требования: `openspec/changes/archive/2026-11-28-temporary-access/specs/access-calculation/spec.md` (решения 1 и 4), `config-import/spec.md` (решение 3) и `permission-management/spec.md` (решения 1 и 4).
+- Как это реализуется: `openspec/changes/archive/2026-11-28-temporary-access/design.md`.
