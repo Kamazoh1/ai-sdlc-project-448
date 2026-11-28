@@ -217,3 +217,101 @@ describe("проверка файла импорта", () => {
     expect(errorsOf(result)).toHaveLength(2);
   });
 });
+
+describe("момент отзыва в файле", () => {
+  const revoked = {
+    ...seedConfig,
+    permissions: [
+      ...seedConfig.permissions,
+      {
+        id: "t1",
+        subject: { type: "user" as const, id: "vera" },
+        serviceId: "ledger",
+        startsAt: "2026-03-01T09:00",
+        expiresAt: "2026-03-15T18:00",
+        revokedAt: "2026-03-05T12:00",
+      },
+    ],
+  };
+
+  it("возвращает отозванное разрешение после экспорта и импорта и не меняет версию", () => {
+    const text = exportConfig(revoked);
+    const file = JSON.parse(text);
+
+    expect(file.version).toBe(1);
+    expect(file.permissions[5].revokedAt).toBe("2026-03-05T12:00");
+    expect(parseConfigFile(text)).toEqual({ ok: true, config: revoked });
+  });
+
+  it("считает null отсутствием отзыва", () => {
+    const result = parseWith((file) => {
+      file.permissions[0].expiresAt = "2026-03-15T18:00";
+      file.permissions[0].revokedAt = null;
+    });
+
+    expect(result.ok).toBe(true);
+    const permission = result.ok ? result.config.permissions[0] : undefined;
+    expect(permission).toEqual({ ...seedConfig.permissions[0], expiresAt: "2026-03-15T18:00" });
+    expect(permission).not.toHaveProperty("revokedAt");
+  });
+
+  it("не пишет revokedAt у неотозванных разрешений", () => {
+    const { permissions } = revoked;
+    const notRevoked = {
+      ...revoked,
+      permissions: permissions.map(({ revokedAt: _revokedAt, ...rest }) => rest),
+    };
+    const file = JSON.parse(exportConfig(notRevoked));
+
+    for (const permission of file.permissions) {
+      expect(permission).not.toHaveProperty("revokedAt");
+    }
+  });
+
+  it.each([
+    ["число", 5],
+    ["дата без времени", "2026-03-05"],
+    ["пустая строка", ""],
+    ["несуществующая дата", "2026-02-30T12:00"],
+  ])("отвергает момент отзыва неверного вида: %s", (_, value) => {
+    const result = parseWith((file) => {
+      file.permissions[0].expiresAt = "2026-03-15T18:00";
+      file.permissions[0].revokedAt = value;
+    });
+
+    expect(errorsOf(result)).toEqual([
+      "permissions[0]: поле revokedAt должно иметь вид ГГГГ-ММ-ДДTЧЧ:ММ",
+    ]);
+  });
+
+  it("отвергает момент отзыва у постоянного разрешения", () => {
+    const result = parseWith((file) => {
+      file.permissions[0].revokedAt = "2026-03-05T12:00";
+    });
+
+    expect(errorsOf(result)).toEqual([
+      "permissions[0]: момент отзыва допустим только у разрешения со сроком",
+    ]);
+  });
+
+  it("отвергает отзыв в момент окончания срока", () => {
+    const result = parseWith((file) => {
+      file.permissions[1].expiresAt = "2026-03-15T18:00";
+      file.permissions[1].revokedAt = "2026-03-15T18:00";
+    });
+
+    expect(errorsOf(result)).toEqual([
+      "permissions[1]: момент отзыва должен быть раньше окончания срока",
+    ]);
+  });
+
+  it("принимает отзыв раньше начала срока", () => {
+    const result = parseWith((file) => {
+      file.permissions[0].startsAt = "2026-03-01T09:00";
+      file.permissions[0].expiresAt = "2026-03-15T18:00";
+      file.permissions[0].revokedAt = "2026-02-20T09:00";
+    });
+
+    expect(result.ok && result.config.permissions[0].revokedAt).toBe("2026-02-20T09:00");
+  });
+});

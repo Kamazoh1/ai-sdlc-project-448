@@ -308,3 +308,108 @@ describe("пустой момент расчёта", () => {
     expect(screen.getByTestId("access-result")).toHaveTextContent("Выберите сотрудника и сервис");
   });
 });
+
+describe("ответ экрана при досрочном отзыве", () => {
+  const setField = (testId: string, value: string) =>
+    fireEvent.change(screen.getByTestId(testId), { target: { value } });
+  const grant = async (subject: string, service: string, startsAt: string, expiresAt: string) => {
+    const events = userEvent.setup();
+    await events.selectOptions(screen.getByTestId("permission-subject-select"), subject);
+    await events.selectOptions(screen.getByTestId("permission-service-select"), service);
+    setField("permission-starts-at", startsAt);
+    setField("permission-expires-at", expiresAt);
+    await events.click(screen.getByTestId("permission-add"));
+  };
+  const revoke = async (id: string, revokedAt: string) => {
+    setField("permission-revoked-at", revokedAt);
+    await userEvent.setup().click(screen.getByTestId(`permission-revoke-${id}`));
+  };
+  const sourceItems = () =>
+    Array.from(screen.getByTestId("access-sources").querySelectorAll("li")).map(
+      (item) => item.textContent,
+    );
+
+  it("даёт доступ до момента отзыва и не даёт после него", async () => {
+    renderApp();
+    await grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    await revoke("p6", "2026-03-05T12:00");
+    await pick("Вера Лисицына", "Учёт");
+    setField("evaluation-time", "2026-03-04T12:00");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(sourceItems()).toEqual(["Прямое разрешение"]);
+
+    setField("evaluation-time", "2026-03-10T12:00");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+  });
+
+  it("сразу не даёт доступ после отзыва по текущему моменту расчёта", async () => {
+    renderApp();
+    await grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    await pick("Вера Лисицына", "Учёт");
+    setField("evaluation-time", "2026-03-10T12:00");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    await revoke("p6", "");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+  });
+
+  it("после отзыва прямого разрешения оставляет доступ через группу", async () => {
+    renderApp();
+    await grant("Анна Белова", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    await userEvent.setup().click(screen.getByTestId("permission-remove-p1"));
+    await revoke("p6", "2026-03-05T12:00");
+    await pick("Анна Белова", "Учёт");
+    setField("evaluation-time", "2026-03-10T12:00");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(sourceItems()).toEqual(["Группа «Бухгалтерия»"]);
+  });
+
+  it("после отзыва одного из двух прямых временных оставляет доступ по второму в его срок", async () => {
+    renderApp();
+    await grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    await grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-20T18:00");
+    await revoke("p6", "2026-03-05T12:00");
+    await pick("Вера Лисицына", "Учёт");
+    setField("evaluation-time", "2026-03-10T12:00");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(sourceItems()).toEqual(["Прямое разрешение"]);
+
+    setField("evaluation-time", "2026-03-20T18:00");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+  });
+
+  it("отзыв разрешения группы снимает доступ её участника после момента отзыва", async () => {
+    renderApp();
+    await grant("Группа «Поддержка»", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    await revoke("p6", "2026-03-05T12:00");
+    await pick("Борис Каримов", "Учёт");
+    setField("evaluation-time", "2026-03-04T12:00");
+
+    expect(sourceItems()).toEqual(["Группа «Поддержка»"]);
+
+    setField("evaluation-time", "2026-03-06T12:00");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+  });
+
+  it("удаление разрешения рядом с отозванным сохраняет остальные источники", async () => {
+    renderApp();
+    await grant("Анна Белова", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    await revoke("p6", "2026-03-05T12:00");
+    await userEvent.setup().click(screen.getByTestId("permission-remove-p1"));
+    await pick("Анна Белова", "Учёт");
+    setField("evaluation-time", "2026-03-04T12:00");
+
+    expect(screen.queryByTestId("permission-item-p1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(sourceItems()).toEqual(["Прямое разрешение", "Группа «Бухгалтерия»"]);
+  });
+});

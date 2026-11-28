@@ -16,7 +16,16 @@ export type LocalDateTime = string;
  */
 export type Interval = { startsAt?: LocalDateTime; expiresAt?: LocalDateTime };
 
-export type Permission = Interval & { id: string; subject: Subject; serviceId: string };
+/**
+ * Разрешение. `revokedAt` — момент досрочного отзыва: с этой минуты включительно разрешение не
+ * действует, даже если интервал не закончился (docs/adr/0002-early-revoke.md).
+ */
+export type Permission = Interval & {
+  id: string;
+  subject: Subject;
+  serviceId: string;
+  revokedAt?: LocalDateTime;
+};
 
 export type Config = {
   users: User[];

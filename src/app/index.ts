@@ -1,10 +1,15 @@
 import { useState } from "react";
 import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
-import { isLocalDateTime, isOrderedInterval, toLocalDateTime } from "../domain/local-time";
+import {
+  isLocalDateTime,
+  isOrderedInterval,
+  isRevocableAt,
+  toLocalDateTime,
+} from "../domain/local-time";
 import type { Config, Interval, LocalDateTime, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
-import { addPermission, removePermission } from "./permissions";
+import { addPermission, removePermission, revokePermission } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 
 export type { AccessResult, AccessSource } from "../domain/access";
@@ -22,6 +27,8 @@ export type {
 export type GrantResult = "granted" | "exists" | "invalid-interval";
 /** Значения полей интервала из формы: пустая строка — границы нет. */
 export type GrantInterval = { startsAt: string; expiresAt: string };
+/** Итог отзыва: отозвано, момент не задан, момент не раньше окончания срока. */
+export type RevokeResult = "revoked" | "missing-moment" | "after-expiry";
 export type ImportResult = { ok: true } | { ok: false; errors: string[] };
 
 export type Simulator = {
@@ -31,7 +38,17 @@ export type Simulator = {
   /** Расчёт на момент из поля `ГГГГ-ММ-ДДTЧЧ:ММ`. `null`, если момент не задан или неверного вида. */
   checkAccess: (userId: string, serviceId: string, evaluationTime: string) => AccessResult | null;
   grantPermission: (subject: Subject, serviceId: string, interval: GrantInterval) => GrantResult;
-  revokePermission: (permissionId: string) => void;
+  /** Удаляет запись разрешения целиком. */
+  removePermission: (permissionId: string) => void;
+  /**
+   * Отзывает разрешение со сроком. Момент — значение поля отзыва, а если оно пусто, момент расчёта.
+   * Конфигурация меняется только при `"revoked"`.
+   */
+  revokePermission: (
+    permissionId: string,
+    revokedAtField: string,
+    evaluationTime: string,
+  ) => RevokeResult;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
   /** Проверяет файл целиком. При ошибке конфигурация не меняется, при успехе заменяется и сохраняется. */
@@ -87,7 +104,22 @@ export const useSimulator = (): Simulator => {
       replace(next);
       return "granted";
     },
-    revokePermission: (permissionId) => replace(removePermission(config, permissionId)),
+    removePermission: (permissionId) => replace(removePermission(config, permissionId)),
+    revokePermission: (permissionId, revokedAtField, evaluationTime) => {
+      const moment = revokedAtField === "" ? evaluationTime : revokedAtField;
+      if (!isLocalDateTime(moment)) {
+        return "missing-moment";
+      }
+      const permission = config.permissions.find(({ id }) => id === permissionId);
+      if (permission !== undefined && !isRevocableAt(permission, moment)) {
+        return "after-expiry";
+      }
+      const next = revokePermission(config, permissionId, moment);
+      if (next !== config) {
+        replace(next);
+      }
+      return "revoked";
+    },
     exportJson: () => exportConfig(config),
     importJson: (text) => {
       const result = parseConfigFile(text);
