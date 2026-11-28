@@ -1,4 +1,4 @@
-import { isWithinInterval, toLocalDateTime } from "./local-time";
+import { isEffectiveAt, toLocalDateTime } from "./local-time";
 import type { Config } from "./model";
 
 export type AccessQuery = {
@@ -20,8 +20,7 @@ export const calculateAccess = (config: Config, query: AccessQuery): AccessResul
   // Границы минутные, поэтому момент сравнивается с ними местным временем до минуты.
   const moment = toLocalDateTime(query.at);
   const forService = config.permissions.filter(
-    (permission) =>
-      permission.serviceId === query.serviceId && isWithinInterval(permission, moment),
+    (permission) => permission.serviceId === query.serviceId && isEffectiveAt(permission, moment),
   );
 
   const direct: AccessSource[] = forService

@@ -1,4 +1,4 @@
-import { isLocalDateTime, isOrderedInterval } from "../domain/local-time";
+import { isLocalDateTime, isOrderedInterval, isRevocableAt } from "../domain/local-time";
 import type { Config, Group, Permission, Service, User } from "../domain/model";
 
 // Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
@@ -8,11 +8,14 @@ import type { Config, Group, Permission, Service, User } from "../domain/model";
 //     "groups": [{ "id", "name" }],
 //     "services": [{ "id", "name" }],
 //     "permissions": [{ "id", "subject": { "type": "user" | "group", "id" }, "serviceId",
-//                       "startsAt"?, "expiresAt"? }]
+//                       "startsAt"?, "expiresAt"?, "revokedAt"? }]
 //   }
 // Необязательные startsAt и expiresAt — местное время "ГГГГ-ММ-ДДTЧЧ:ММ", интервал [startsAt,
 // expiresAt). Нет поля или null — нет границы; в экспорт отсутствующая граница не пишется. Если
 // заданы обе, начало строго раньше окончания (docs/adr/0001-temporary-permission-interval.md).
+// Необязательный revokedAt — момент досрочного отзыва того же вида; нет поля или null — отзыва
+// нет. Допустим только у разрешения со сроком и строго раньше expiresAt, если оно задано
+// (docs/adr/0002-early-revoke.md).
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
 // существующие записи, иначе файл отвергается целиком. Неизвестные поля игнорируются: новые
 // поля добавляются как необязательные, версия растёт только при несовместимой правке.
@@ -91,10 +94,10 @@ const readUser = (item: Json, where: string, errors: string[]): User => {
   };
 };
 
-/** Граница интервала: поля нет или `null` — границы нет; иначе строка `ГГГГ-ММ-ДДTЧЧ:ММ`. */
-const readBoundary = (
+/** Момент разрешения: поля нет или `null` — момента нет; иначе строка `ГГГГ-ММ-ДДTЧЧ:ММ`. */
+const readMoment = (
   item: Json,
-  field: "startsAt" | "expiresAt",
+  field: "startsAt" | "expiresAt" | "revokedAt",
   where: string,
   errors: string[],
 ): string | undefined => {
@@ -119,10 +122,16 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     errors.push(`${where}: тип субъекта должен быть user или group`);
     return null;
   }
-  const startsAt = readBoundary(item, "startsAt", where, errors);
-  const expiresAt = readBoundary(item, "expiresAt", where, errors);
+  const startsAt = readMoment(item, "startsAt", where, errors);
+  const expiresAt = readMoment(item, "expiresAt", where, errors);
   if (!isOrderedInterval({ startsAt, expiresAt })) {
     errors.push(`${where}: начало интервала должно быть раньше окончания`);
+  }
+  const revokedAt = readMoment(item, "revokedAt", where, errors);
+  if (revokedAt !== undefined && startsAt === undefined && expiresAt === undefined) {
+    errors.push(`${where}: момент отзыва допустим только у разрешения со сроком`);
+  } else if (revokedAt !== undefined && !isRevocableAt({ expiresAt }, revokedAt)) {
+    errors.push(`${where}: момент отзыва должен быть раньше окончания срока`);
   }
   return {
     id: readText(item, "id", where, errors),
@@ -131,6 +140,7 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     // Отсутствующая граница не создаёт ключа, чтобы экспорт постоянных разрешений не менялся.
     ...(startsAt === undefined ? {} : { startsAt }),
     ...(expiresAt === undefined ? {} : { expiresAt }),
+    ...(revokedAt === undefined ? {} : { revokedAt }),
   };
 };
 

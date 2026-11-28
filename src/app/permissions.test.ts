@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calculateAccess } from "../domain/access";
-import { addPermission, removePermission } from "./permissions";
+import { addPermission, removePermission, revokePermission } from "./permissions";
 import { seedConfig } from "./seed";
 
 const accessOf = (config: typeof seedConfig, userId: string, serviceId: string) =>
@@ -118,5 +118,46 @@ describe("отзыв разрешения", () => {
 
   it("не меняет конфигурацию при неизвестном идентификаторе", () => {
     expect(removePermission(seedConfig, "missing")).toEqual(seedConfig);
+  });
+});
+
+describe("досрочный отзыв разрешения", () => {
+  const vera = { type: "user", id: "vera" } as const;
+  const march = { startsAt: "2026-03-01T09:00", expiresAt: "2026-03-15T18:00" };
+  const withTemporary = addPermission(seedConfig, vera, "ledger", march);
+
+  it("записывает момент отзыва только в отзываемое разрешение", () => {
+    const next = revokePermission(withTemporary, "p6", "2026-03-05T12:00");
+
+    expect(next.permissions).toHaveLength(6);
+    expect(next.permissions.slice(0, 5)).toEqual(seedConfig.permissions);
+    expect(next.permissions[5]).toEqual({
+      id: "p6",
+      subject: vera,
+      serviceId: "ledger",
+      ...march,
+      revokedAt: "2026-03-05T12:00",
+    });
+    expect(next.users).toBe(withTemporary.users);
+    expect(next.groups).toBe(withTemporary.groups);
+    expect(next.services).toBe(withTemporary.services);
+    expect(withTemporary.permissions[5]).not.toHaveProperty("revokedAt");
+  });
+
+  it("не меняет конфигурацию для постоянного, уже отозванного и несуществующего разрешения", () => {
+    const revoked = revokePermission(withTemporary, "p6", "2026-03-05T12:00");
+
+    expect(revokePermission(withTemporary, "p1", "2026-03-05T12:00")).toBe(withTemporary);
+    expect(revokePermission(revoked, "p6", "2026-03-06T12:00")).toBe(revoked);
+    expect(revokePermission(withTemporary, "missing", "2026-03-05T12:00")).toBe(withTemporary);
+  });
+
+  it("не считает отозванное разрешение дубликатом при повторной выдаче", () => {
+    const revoked = revokePermission(withTemporary, "p6", "2026-03-05T12:00");
+    const next = addPermission(revoked, vera, "ledger", march);
+
+    expect(next.permissions).toHaveLength(7);
+    expect(next.permissions[5]).toEqual(revoked.permissions[5]);
+    expect(next.permissions[6]).toEqual({ id: "p7", subject: vera, serviceId: "ledger", ...march });
   });
 });

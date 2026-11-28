@@ -1,4 +1,4 @@
-import type { Interval, LocalDateTime } from "./model";
+import type { Interval, LocalDateTime, Permission } from "./model";
 
 // Местное время браузера вида `ГГГГ-ММ-ДДTЧЧ:ММ` без секунд и без пояса
 // (docs/adr/0001-temporary-permission-interval.md). Один модуль разбирает и сравнивает эти строки
@@ -46,3 +46,18 @@ export const isWithinInterval = (
   moment: LocalDateTime,
 ): boolean =>
   (startsAt === undefined || startsAt <= moment) && (expiresAt === undefined || moment < expiresAt);
+
+/**
+ * Разрешение действует в момент: момент внутри интервала и строго раньше момента отзыва, если он
+ * есть. С минуты `revokedAt` включительно разрешение не действует (docs/adr/0002-early-revoke.md).
+ */
+export const isEffectiveAt = (
+  permission: Pick<Permission, "startsAt" | "expiresAt" | "revokedAt">,
+  moment: LocalDateTime,
+): boolean =>
+  isWithinInterval(permission, moment) &&
+  (permission.revokedAt === undefined || moment < permission.revokedAt);
+
+/** Момент отзыва допустим, если окончания нет или отзыв строго раньше него. Раньше начала — можно. */
+export const isRevocableAt = ({ expiresAt }: Interval, revokedAt: LocalDateTime): boolean =>
+  expiresAt === undefined || revokedAt < expiresAt;

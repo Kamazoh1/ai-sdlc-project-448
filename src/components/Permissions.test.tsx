@@ -406,3 +406,226 @@ describe("импорт файлов с интервалами и без них",
     }
   });
 });
+
+describe("кнопка и поле досрочного отзыва", () => {
+  it("показывает кнопку отзыва у временного разрешения", async () => {
+    renderApp();
+    await grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+
+    expect(
+      within(screen.getByTestId("permission-item-p6")).getByTestId("permission-revoke-p6"),
+    ).toBeInTheDocument();
+  });
+
+  it("показывает кнопку отзыва у разрешения с одной границей", async () => {
+    renderApp();
+    await grant("Вера Лисицына", "Учёт", "", "2026-03-15T18:00");
+
+    expect(
+      within(screen.getByTestId("permission-item-p6")).getByTestId("permission-revoke-p6"),
+    ).toBeInTheDocument();
+  });
+
+  it("не показывает кнопок отзыва у постоянных разрешений", () => {
+    renderApp();
+
+    expect(screen.queryAllByTestId(/^permission-revoke-/)).toHaveLength(0);
+    for (const id of ["p1", "p2", "p3", "p4", "p5"]) {
+      expect(
+        within(screen.getByTestId(`permission-item-${id}`)).getByTestId(`permission-remove-${id}`),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("показывает одно пустое поле момента отзыва типа datetime-local", () => {
+    renderApp();
+
+    const fields = screen.getAllByTestId("permission-revoked-at") as HTMLInputElement[];
+    expect(fields).toHaveLength(1);
+    expect(fields[0].type).toBe("datetime-local");
+    expect(fields[0].value).toBe("");
+  });
+});
+
+describe("досрочный отзыв разрешения", () => {
+  const setRevokedAt = (value: string) =>
+    fireEvent.change(screen.getByTestId("permission-revoked-at"), { target: { value } });
+  const setEvaluationTime = (value: string) =>
+    fireEvent.change(screen.getByTestId("evaluation-time"), { target: { value } });
+  const grantVera = () => grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+  const revoke = (id: string) =>
+    userEvent.setup().click(screen.getByTestId(`permission-revoke-${id}`));
+  const savedP6 = () => savedPermissions().find(({ id }: { id: string }) => id === "p6");
+
+  it("отзывает с момента из поля, оставляет запись и убирает кнопку отзыва", async () => {
+    renderApp();
+    await grantVera();
+    setRevokedAt("2026-03-05T12:00");
+    await revoke("p6");
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Разрешение отозвано");
+    expect(screen.getByTestId("permission-item-p6")).toBeInTheDocument();
+    expect(screen.queryByTestId("permission-revoke-p6")).not.toBeInTheDocument();
+    expect(savedP6().revokedAt).toBe("2026-03-05T12:00");
+  });
+
+  it("не сбрасывает поле момента отзыва после отзыва", async () => {
+    renderApp();
+    await grantVera();
+    setRevokedAt("2026-03-05T12:00");
+    await revoke("p6");
+
+    expect(screen.getByTestId("permission-revoked-at")).toHaveValue("2026-03-05T12:00");
+  });
+
+  it("при пустом поле отзывает с момента расчёта", async () => {
+    renderApp();
+    await grantVera();
+    setEvaluationTime("2026-03-07T10:00");
+    await revoke("p6");
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Разрешение отозвано");
+    expect(savedP6().revokedAt).toBe("2026-03-07T10:00");
+  });
+
+  it("просит указать момент, когда пусты оба поля, и ничего не меняет", async () => {
+    renderApp();
+    await grantVera();
+    setEvaluationTime("");
+    await revoke("p6");
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Укажите момент отзыва");
+    expect(screen.getByTestId("permission-revoke-p6")).toBeInTheDocument();
+    expect(savedP6()).not.toHaveProperty("revokedAt");
+  });
+
+  it("отказывает в отзыве в момент окончания срока", async () => {
+    renderApp();
+    await grantVera();
+    setRevokedAt("2026-03-15T18:00");
+    await revoke("p6");
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent(
+      "Момент отзыва должен быть раньше окончания срока",
+    );
+    expect(screen.getByTestId("permission-revoke-p6")).toBeInTheDocument();
+    expect(savedP6()).not.toHaveProperty("revokedAt");
+  });
+
+  it("отказывает в отзыве по моменту расчёта после окончания срока", async () => {
+    renderApp();
+    await grantVera();
+    setEvaluationTime("2026-03-20T12:00");
+    await revoke("p6");
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent(
+      "Момент отзыва должен быть раньше окончания срока",
+    );
+    expect(savedP6()).not.toHaveProperty("revokedAt");
+  });
+
+  it("принимает отзыв раньше начала срока", async () => {
+    renderApp();
+    await grantVera();
+    setRevokedAt("2026-02-20T09:00");
+    await revoke("p6");
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Разрешение отозвано");
+    expect(savedP6().revokedAt).toBe("2026-02-20T09:00");
+  });
+
+  it("при отзыве оставляет прежние записи, пользователей, группы и сервисы равными прежним", async () => {
+    renderApp();
+    await grantVera();
+    setRevokedAt("2026-03-05T12:00");
+    await revoke("p6");
+
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+    expect(saved.permissions).toHaveLength(6);
+    expect(saved.permissions.slice(0, 5)).toEqual(seedConfig.permissions);
+    expect(saved.permissions[5]).toEqual({
+      id: "p6",
+      subject: { type: "user", id: "vera" },
+      serviceId: "ledger",
+      startsAt: "2026-03-01T09:00",
+      expiresAt: "2026-03-15T18:00",
+      revokedAt: "2026-03-05T12:00",
+    });
+    expect(saved.users).toEqual(seedConfig.users);
+    expect(saved.groups).toEqual(seedConfig.groups);
+    expect(saved.services).toEqual(seedConfig.services);
+  });
+});
+
+describe("отозванное разрешение в списке и при повторной выдаче", () => {
+  const revokeP6 = async () => {
+    fireEvent.change(screen.getByTestId("permission-revoked-at"), {
+      target: { value: "2026-03-05T12:00" },
+    });
+    await userEvent.setup().click(screen.getByTestId("permission-revoke-p6"));
+  };
+
+  it("показывает момент отзыва в строке списка", async () => {
+    renderApp();
+    await grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    await revokeP6();
+
+    expect(
+      within(screen.getByTestId("permission-item-p6")).getByText(
+        "Вера Лисицына: Учёт, с 2026-03-01 09:00 до 2026-03-15 18:00, отозвано 2026-03-05 12:00",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("после отзыва выдаёт то же разрешение заново как новую запись", async () => {
+    renderApp();
+    await grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    await revokeP6();
+    await userEvent.setup().click(screen.getByTestId("permission-add"));
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Разрешение выдано");
+    expect(screen.getByTestId("permission-item-p7")).toBeInTheDocument();
+    const [p6, p7] = savedPermissions().slice(5);
+    expect(p7).not.toHaveProperty("revokedAt");
+    expect(p6.revokedAt).toBe("2026-03-05T12:00");
+  });
+});
+
+describe("импорт файлов с отзывом и без него", () => {
+  it("отвергает файл с отзывом у постоянного разрешения и не меняет конфигурацию", async () => {
+    renderApp();
+    const broken = JSON.parse(exportConfig(seedConfig));
+    broken.permissions[0].revokedAt = "2026-03-05T12:00";
+    await upload(JSON.stringify(broken));
+
+    expect(await screen.findByTestId("import-error")).toHaveTextContent(
+      "permissions[0]: момент отзыва допустим только у разрешения со сроком",
+    );
+    expect(screen.getAllByTestId(/^permission-item-/)).toHaveLength(seedConfig.permissions.length);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it("после импорта прежнего файла не показывает кнопок отзыва", async () => {
+    renderApp();
+    const legacy = {
+      version: 1,
+      users: seedConfig.users,
+      groups: seedConfig.groups,
+      services: seedConfig.services,
+      permissions: seedConfig.permissions.map(({ id, subject, serviceId }) => ({
+        id,
+        subject,
+        serviceId,
+      })),
+    };
+    await upload(JSON.stringify(legacy));
+
+    expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+    expect(screen.queryAllByTestId(/^permission-revoke-/)).toHaveLength(0);
+    for (const id of ["p1", "p2", "p3", "p4", "p5"]) {
+      expect(
+        within(screen.getByTestId(`permission-item-${id}`)).getByTestId(`permission-remove-${id}`),
+      ).toBeInTheDocument();
+    }
+  });
+});

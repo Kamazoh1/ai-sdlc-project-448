@@ -196,3 +196,94 @@ describe("calculateAccess с интервалом действия", () => {
     });
   });
 });
+
+describe("calculateAccess с досрочным отзывом", () => {
+  const base: Config = { ...config, permissions: [] };
+  const withPermissions = (...permissions: Config["permissions"]): Config => ({
+    ...base,
+    permissions,
+  });
+  const revoked = {
+    id: "t1",
+    subject: { type: "user", id: "vera" },
+    serviceId: "ledger",
+    startsAt: "2026-03-01T09:00",
+    expiresAt: "2026-03-15T18:00",
+    revokedAt: "2026-03-05T12:00",
+  } as const;
+  const veraLedger = (target: Config, at: Date) =>
+    calculateAccess(target, { userId: "vera", serviceId: "ledger", at });
+
+  it("даёт доступ до момента отзыва внутри интервала", () => {
+    expect(veraLedger(withPermissions(revoked), new Date(2026, 2, 5, 11, 59))).toEqual({
+      granted: true,
+      sources: [{ kind: "direct", permissionId: "t1" }],
+    });
+  });
+
+  it("не даёт доступ ровно в минуту отзыва", () => {
+    expect(veraLedger(withPermissions(revoked), new Date(2026, 2, 5, 12, 0))).toEqual({
+      granted: false,
+      sources: [],
+    });
+  });
+
+  it("не даёт доступ после отзыва, пока интервал ещё не закончился", () => {
+    expect(veraLedger(withPermissions(revoked), new Date(2026, 2, 10, 12, 0))).toEqual({
+      granted: false,
+      sources: [],
+    });
+  });
+
+  it("с отзывом раньше начала срока не действует ни в один момент", () => {
+    const beforeStart = withPermissions({ ...revoked, revokedAt: "2026-02-20T09:00" });
+
+    expect(veraLedger(beforeStart, new Date(2026, 1, 25, 12, 0)).granted).toBe(false);
+    expect(veraLedger(beforeStart, new Date(2026, 2, 10, 12, 0)).granted).toBe(false);
+  });
+
+  it("после отзыва прямого разрешения оставляет источник группы", () => {
+    const target = withPermissions(
+      { ...revoked, subject: { type: "user", id: "anna" } },
+      { id: "p2", subject: { type: "group", id: "accounting" }, serviceId: "ledger" },
+    );
+
+    expect(
+      calculateAccess(target, {
+        userId: "anna",
+        serviceId: "ledger",
+        at: new Date(2026, 2, 10, 12, 0),
+      }),
+    ).toEqual({
+      granted: true,
+      sources: [{ kind: "group", permissionId: "p2", groupId: "accounting" }],
+    });
+  });
+
+  it("после отзыва одного из двух прямых временных оставляет второе, пока идёт его срок", () => {
+    const target = withPermissions(revoked, {
+      id: "t2",
+      subject: { type: "user", id: "vera" },
+      serviceId: "ledger",
+      startsAt: "2026-03-01T09:00",
+      expiresAt: "2026-03-20T18:00",
+    });
+
+    expect(veraLedger(target, new Date(2026, 2, 10, 12, 0))).toEqual({
+      granted: true,
+      sources: [{ kind: "direct", permissionId: "t2" }],
+    });
+    expect(veraLedger(target, new Date(2026, 2, 20, 18, 0)).granted).toBe(false);
+  });
+
+  it("отзыв разрешения группы действует на её участника", () => {
+    const target = withPermissions({ ...revoked, subject: { type: "group", id: "support" } });
+    const borisAt = (at: Date) =>
+      calculateAccess(target, { userId: "boris", serviceId: "ledger", at });
+
+    expect(borisAt(new Date(2026, 2, 4, 12, 0)).sources).toEqual([
+      { kind: "group", permissionId: "t1", groupId: "support" },
+    ]);
+    expect(borisAt(new Date(2026, 2, 6, 12, 0)).granted).toBe(false);
+  });
+});
