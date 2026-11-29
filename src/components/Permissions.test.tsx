@@ -1,5 +1,5 @@
 import { MantineProvider } from "@mantine/core";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { exportConfig } from "../app/config-file";
@@ -627,5 +627,119 @@ describe("импорт файлов с отзывом и без него", () =>
         within(screen.getByTestId(`permission-item-${id}`)).getByTestId(`permission-remove-${id}`),
       ).toBeInTheDocument();
     }
+  });
+
+  const setField = (testId: string, value: string) =>
+    fireEvent.change(screen.getByTestId(testId), { target: { value } });
+  const downloadExport = () => {
+    const href = screen.getByTestId("export-link").getAttribute("href") ?? "";
+    return decodeURIComponent(href.slice(href.indexOf(",") + 1));
+  };
+  const revokeP6 = async () => {
+    setField("permission-revoked-at", "2026-03-08T12:00");
+    await userEvent.setup().click(screen.getByTestId("permission-revoke-p6"));
+  };
+  /** Выдаёт Вере доступ, выбирает пару и момент внутри срока и отдаёт скачанный файл. */
+  const grantAndDownload = async () => {
+    renderApp();
+    await grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    await pickAccess("Вера Лисицына", "Учёт");
+    setField("evaluation-time", "2026-03-10T12:00");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    return downloadExport();
+  };
+
+  it("не возвращает отозванный доступ при импорте файла, сохранённого до отзыва", async () => {
+    const savedFile = await grantAndDownload();
+    await revokeP6();
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+
+    await upload(savedFile);
+    expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+
+    expect(screen.getByTestId("evaluation-time")).toHaveValue("2026-03-10T12:00");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("permission-revoke-p6")).not.toBeInTheDocument();
+    expect(savedPermissions().at(-1).revokedAt).toBe("2026-03-08T12:00");
+    setField("evaluation-time", "2026-03-07T12:00");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+  });
+
+  it("оставляет доступ при импорте того же файла без отзыва", async () => {
+    const savedFile = await grantAndDownload();
+
+    await upload(savedFile);
+    await screen.findByTestId("import-status");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(screen.queryByTestId("import-kept-revocations")).not.toBeInTheDocument();
+  });
+
+  it("не учитывает отзыв записи, удалённой до импорта", async () => {
+    const savedFile = await grantAndDownload();
+    await revokeP6();
+    await userEvent.setup().click(screen.getByTestId("permission-remove-p6"));
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+
+    await upload(savedFile);
+    await screen.findByTestId("import-status");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(screen.queryByTestId("import-kept-revocations")).not.toBeInTheDocument();
+  });
+
+  it("сохраняет отзыв, сделанный, пока файл импорта ещё читается", async () => {
+    renderApp();
+    await grant("Вера Лисицына", "Учёт", "2026-03-01T09:00", "2026-03-15T18:00");
+    const savedFile = localStorage.getItem(STORAGE_KEY) ?? "";
+    let finishReading: (text: string) => void = () => {};
+    const file = new File([savedFile], "config.json", { type: "application/json" });
+    file.text = () => new Promise((resolve) => (finishReading = resolve));
+    await userEvent.setup().upload(screen.getByTestId("import-input"), file);
+
+    await revokeP6();
+    finishReading(savedFile);
+    await screen.findByTestId("import-status");
+
+    expect(savedPermissions().at(-1).revokedAt).toBe("2026-03-08T12:00");
+    expect(screen.queryByTestId("permission-revoke-p6")).not.toBeInTheDocument();
+  });
+
+  it("показывает число сохранённых отзывов", async () => {
+    const savedFile = await grantAndDownload();
+    await revokeP6();
+    await upload(savedFile);
+
+    expect(await screen.findByTestId("import-status")).toHaveTextContent(/^Конфигурация заменена$/);
+    expect(screen.getByTestId("import-kept-revocations")).toHaveTextContent(
+      /^Сохранено отзывов: 1$/,
+    );
+  });
+
+  it("убирает число сохранённых отзывов, когда сохранять нечего", async () => {
+    const savedFile = await grantAndDownload();
+    await revokeP6();
+    await upload(savedFile);
+    await screen.findByTestId("import-kept-revocations");
+
+    await upload(downloadExport());
+    await waitFor(() =>
+      expect(screen.queryByTestId("import-kept-revocations")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+  });
+
+  it("убирает число сохранённых отзывов после отвергнутого файла", async () => {
+    const savedFile = await grantAndDownload();
+    await revokeP6();
+    await upload(savedFile);
+    await screen.findByTestId("import-kept-revocations");
+    const saved = localStorage.getItem(STORAGE_KEY);
+
+    await upload("{oops");
+    expect(await screen.findByTestId("import-error")).toBeInTheDocument();
+    expect(screen.queryByTestId("import-kept-revocations")).not.toBeInTheDocument();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(saved);
   });
 });
