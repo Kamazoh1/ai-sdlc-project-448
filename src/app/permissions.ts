@@ -1,4 +1,5 @@
 import type { Config, Interval, LocalDateTime, Permission, Subject } from "../domain/model";
+import type { KeptRevocation } from "./index";
 
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
@@ -6,7 +7,7 @@ const sameSubject = (left: Subject, right: Subject): boolean =>
 type Terms = Pick<Permission, "subject" | "serviceId" | "startsAt" | "expiresAt">;
 
 /** Те же субъект, сервис и границы. Отсутствие границы равно только отсутствию. */
-const sameTerms = (left: Terms, right: Terms): boolean =>
+export const sameTerms = (left: Terms, right: Terms): boolean =>
   sameSubject(left.subject, right.subject) &&
   left.serviceId === right.serviceId &&
   left.startsAt === right.startsAt &&
@@ -89,14 +90,14 @@ export const revokePermission = (
  * Переносит отзывы текущей конфигурации в импортированную: отзыв необратим
  * (docs/adr/0002-early-revoke.md, решение 6), и файл, сохранённый до отзыва, его не отменяет.
  * Та же запись — совпали идентификатор, субъект, сервис и границы: один и тот же идентификатор в
- * другом файле может быть у другого разрешения. Остальное берётся из файла. `keptRevocations` —
- * число записей, у которых отзыва в файле не было или он был с другим моментом.
+ * другом файле может быть у другого разрешения. Остальное берётся из файла. `kept` — записи, у
+ * которых отзыва в файле не было или он был с другим моментом.
  */
 export const keepRevocations = (
   current: Config,
   imported: Config,
-): { config: Config; keptRevocations: number } => {
-  let keptRevocations = 0;
+): { config: Config; kept: KeptRevocation[] } => {
+  const kept: KeptRevocation[] = [];
   const permissions = imported.permissions.map((permission) => {
     const revoked = current.permissions.find(
       (candidate) =>
@@ -107,8 +108,10 @@ export const keepRevocations = (
     if (revoked === undefined || revoked.revokedAt === permission.revokedAt) {
       return permission;
     }
-    keptRevocations += 1;
-    return { ...permission, revokedAt: revoked.revokedAt };
+    const { revokedAt: fileRevokedAt } = permission;
+    const result = { ...permission, revokedAt: revoked.revokedAt };
+    kept.push({ permission: result, ...(fileRevokedAt === undefined ? {} : { fileRevokedAt }) });
+    return result;
   });
-  return { config: { ...imported, permissions }, keptRevocations };
+  return { config: { ...imported, permissions }, kept };
 };

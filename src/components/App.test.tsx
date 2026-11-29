@@ -636,9 +636,10 @@ describe("объяснение доступа", () => {
 });
 
 describe("выбор и объяснение после импорта", () => {
-  const upload = async (text: string) => {
+  const applyImport = async (text: string) => {
     const file = new File([text], "config.json", { type: "application/json" });
     await userEvent.setup().upload(screen.getByTestId("import-input"), file);
+    await userEvent.setup().click(await screen.findByTestId("import-confirm"));
     expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
   };
   const expectNothingSelected = () => {
@@ -650,7 +651,7 @@ describe("выбор и объяснение после импорта", () => {
   it("не считает выбранным сотрудника, которого нет в файле, и восстанавливает выбор с ним", async () => {
     renderApp();
     await pick("Борис Каримов", "Репозиторий");
-    await upload(
+    await applyImport(
       exportConfig({
         ...seedConfig,
         users: seedConfig.users.filter(({ id }) => id !== "boris"),
@@ -661,7 +662,7 @@ describe("выбор и объяснение после импорта", () => {
     await waitFor(() => expect(selectedLabel("user-select")).toBe("Не выбран"));
     expectNothingSelected();
 
-    await upload(exportConfig(seedConfig));
+    await applyImport(exportConfig(seedConfig));
 
     await waitFor(() => expect(selectedLabel("user-select")).toBe("Борис Каримов"));
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
@@ -670,7 +671,7 @@ describe("выбор и объяснение после импорта", () => {
   it("не считает выбранным сервис, которого нет в файле, и восстанавливает выбор с ним", async () => {
     renderApp();
     await pick("Борис Каримов", "Репозиторий");
-    await upload(
+    await applyImport(
       exportConfig({
         ...seedConfig,
         services: seedConfig.services.filter(({ id }) => id !== "repository"),
@@ -681,7 +682,7 @@ describe("выбор и объяснение после импорта", () => {
     await waitFor(() => expect(selectedLabel("service-select")).toBe("Не выбран"));
     expectNothingSelected();
 
-    await upload(exportConfig(seedConfig));
+    await applyImport(exportConfig(seedConfig));
 
     await waitFor(() => expect(selectedLabel("service-select")).toBe("Репозиторий"));
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
@@ -691,7 +692,7 @@ describe("выбор и объяснение после импорта", () => {
     renderApp();
     await userEvent.setup().selectOptions(screen.getByTestId("group-filter"), "Поддержка");
     await pick("Борис Каримов", "Репозиторий");
-    await upload(
+    await applyImport(
       exportConfig({
         ...seedConfig,
         users: seedConfig.users.map((user) =>
@@ -729,7 +730,7 @@ describe("выбор и объяснение после импорта", () => {
         serviceId,
       })),
     };
-    await upload(JSON.stringify(legacy));
+    await applyImport(JSON.stringify(legacy));
 
     for (const { user, service, ids } of [
       { user: "Анна Белова", service: "Учёт", ids: ["p1", "p2"] },
@@ -767,7 +768,7 @@ describe("выбор и объяснение после импорта", () => {
   it("без группы фильтра показывает всех сотрудников и сохраняет ответ с объяснением", async () => {
     renderApp();
     await pickBorisInSupport();
-    await upload(withoutGroups);
+    await applyImport(withoutGroups);
 
     await waitFor(() => expect(selectedLabel("group-filter")).toBe("Все группы"));
     expect(optionLabels("user-select")).toEqual([
@@ -784,9 +785,9 @@ describe("выбор и объяснение после импорта", () => {
   it("восстанавливает фильтр, когда его группа вернулась в конфигурацию", async () => {
     renderApp();
     await pickBorisInSupport();
-    await upload(withoutGroups);
+    await applyImport(withoutGroups);
     await waitFor(() => expect(selectedLabel("group-filter")).toBe("Все группы"));
-    await upload(exportConfig(seedConfig));
+    await applyImport(exportConfig(seedConfig));
 
     await waitFor(() => expect(selectedLabel("group-filter")).toBe("Поддержка"));
     expect(optionLabels("user-select")).toEqual(["Не выбран", "Борис Каримов"]);

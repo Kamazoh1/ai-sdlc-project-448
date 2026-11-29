@@ -220,6 +220,12 @@ describe("сохранение отзывов при импорте", () => {
         { ...seedConfig, permissions: revoked },
         { ...seedConfig, permissions: imported },
       ),
-    ).toEqual({ config: { ...seedConfig, permissions: revoked }, keptRevocations: 2 });
+    ).toEqual({
+      config: { ...seedConfig, permissions: revoked },
+      kept: [
+        { permission: { id: "t1", ...term, revokedAt } },
+        { permission: { id: "t2", ...term, revokedAt }, fileRevokedAt: "2026-03-05T12:00" },
+      ],
+    });
   });
 });

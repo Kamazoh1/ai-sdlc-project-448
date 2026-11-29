@@ -1,24 +1,54 @@
 import { Alert, Button, Group, List, Paper, Stack, Text, Title } from "@mantine/core";
-import { useState } from "react";
-import type { ImportResult } from "../app";
+import { useRef, useState } from "react";
+import type { ImportPreview, ImportResult } from "../app";
+import { ImportPreviewPanel } from "./ImportPreviewPanel";
 
 type Props = {
   exportJson: () => string;
-  onImport: (text: string) => ImportResult;
+  preview: ImportPreview | null;
+  onOpenImport: (text: string) => ImportResult;
+  onConfirmImport: () => number | null;
+  onCancelImport: () => void;
 };
 
-export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
+export const ConfigTransfer = ({
+  exportJson,
+  preview,
+  onOpenImport,
+  onConfirmImport,
+  onCancelImport,
+}: Props) => {
   const [errors, setErrors] = useState<string[]>([]);
-  const [imported, setImported] = useState(false);
-  const [keptRevocations, setKeptRevocations] = useState(0);
+  // Число сохранённых отзывов применённого импорта; null — статуса нет.
+  const [appliedKept, setAppliedKept] = useState<number | null>(null);
+
+  // Номер последнего выбора: файлы читаются асинхронно, прежний может дочитаться позже нового.
+  const lastSelection = useRef(0);
 
   const handleFile = async (file: File | undefined) => {
     if (!file) {
       return;
     }
-    const result = onImport(await file.text());
-    setImported(result.ok);
-    setKeptRevocations(result.ok ? result.keptRevocations : 0);
+    lastSelection.current += 1;
+    const selection = lastSelection.current;
+    // Прежний итог убираем до чтения, чтобы не подтвердить старый файл вместо нового.
+    onCancelImport();
+    setErrors([]);
+    setAppliedKept(null);
+    let text: string | null;
+    try {
+      text = await file.text();
+    } catch {
+      text = null;
+    }
+    if (selection !== lastSelection.current) {
+      return;
+    }
+    if (text === null) {
+      setErrors(["Не удалось прочитать файл"]);
+      return;
+    }
+    const result = onOpenImport(text);
     setErrors(result.ok ? [] : result.errors);
   };
 
@@ -49,11 +79,16 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
             }}
           />
         </Group>
-        {imported && <Text data-testid="import-status">Конфигурация заменена</Text>}
-        {keptRevocations > 0 && (
-          <Text data-testid="import-kept-revocations">
-            {`Сохранено отзывов: ${keptRevocations}`}
-          </Text>
+        {preview !== null && (
+          <ImportPreviewPanel
+            preview={preview}
+            onConfirm={() => setAppliedKept(onConfirmImport())}
+            onCancel={onCancelImport}
+          />
+        )}
+        {appliedKept !== null && <Text data-testid="import-status">Конфигурация заменена</Text>}
+        {appliedKept !== null && appliedKept > 0 && (
+          <Text data-testid="import-kept-revocations">{`Сохранено отзывов: ${appliedKept}`}</Text>
         )}
         {errors.length > 0 && (
           <Alert
