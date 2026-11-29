@@ -1,5 +1,6 @@
 # docs/architecture.md, «Момент расчёта передаётся в расчёт явно»:
-# в src/domain нет Date.now() и new Date() без аргументов.
+# в src/domain нет чтения часов. Date() без new всегда возвращает текущее время,
+# даже с аргументами, а new Date без скобок равносилен new Date().
 id: domain-no-clock
 language: TypeScript
 severity: error
@@ -11,6 +12,16 @@ rule:
   any:
     - pattern: Date.now()
     - pattern: new Date()
+    - pattern: Date($$$)
+    - pattern: performance.now()
+    - kind: new_expression
+      all:
+        - has:
+            field: constructor
+            regex: ^Date$
+        - not:
+            has:
+              kind: arguments
 ---
 # docs/architecture.md, «Каталоги»: src/domain — чистые функции без обращений к браузеру.
 id: domain-no-browser
@@ -22,4 +33,4 @@ files:
   - src/domain/**/*.ts
 rule:
   kind: identifier
-  regex: ^(window|document|navigator|localStorage|sessionStorage)$
+  regex: ^(window|globalThis|self|document|navigator|localStorage|sessionStorage)$

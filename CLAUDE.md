@@ -15,7 +15,7 @@ make start        # vite preview собранного dist/ на :8080
 make test         # vitest run
 make lint         # oxlint + проверка форматирования oxfmt
 make lint-fix     # oxfmt + oxlint --fix
-make lint-arch    # ast-grep scan src по правилам из rules/*.yml
+make lint-arch    # примеры rule-tests/ + ast-grep scan src по rules/*.yml
 npm run typecheck # только tsc --noEmit
 ```
 

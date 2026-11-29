@@ -9,11 +9,19 @@ files:
   - src/domain/**/*.ts
 rule:
   any:
-    - kind: import_statement
-    - kind: export_statement
-  has:
-    field: source
-    regex: \.\./(app|components)
+    - kind: string
+    - kind: template_string
+  regex: \.\./(app|components)
+  inside:
+    any:
+      - kind: import_statement
+      - kind: export_statement
+      - kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            kind: import
 ---
 id: app-no-components
 language: TypeScript
@@ -24,11 +32,19 @@ files:
   - src/app/**/*.ts
 rule:
   any:
-    - kind: import_statement
-    - kind: export_statement
-  has:
-    field: source
-    regex: \.\./components
+    - kind: string
+    - kind: template_string
+  regex: \.\./components
+  inside:
+    any:
+      - kind: import_statement
+      - kind: export_statement
+      - kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            kind: import
 ---
 # docs/architecture.md, «Компоненты обращаются к конфигурации только через слой приложения»
 # и «Где живут общие типы»: компоненты импортируют всё, включая типы, только из ../app.
@@ -43,11 +59,44 @@ ignores:
   - src/components/**/*.test.tsx
 rule:
   any:
-    - kind: import_statement
-    - kind: export_statement
-  has:
-    field: source
-    regex: \.\./(domain|app/)
+    - kind: string
+    - kind: template_string
+  regex: \.\./(domain|app/)
+  inside:
+    any:
+      - kind: import_statement
+      - kind: export_statement
+      - kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            kind: import
+---
+id: components-import-app-index-ts
+language: TypeScript
+severity: error
+message: "Компоненты импортируют только из ../app: ни src/domain, ни модули слоя приложения напрямую"
+note: docs/architecture.md, «Компоненты обращаются к конфигурации только через слой приложения»
+files:
+  - src/components/**/*.ts
+ignores:
+  - src/components/**/*.test.ts
+rule:
+  any:
+    - kind: string
+    - kind: template_string
+  regex: \.\./(domain|app/)
+  inside:
+    any:
+      - kind: import_statement
+      - kind: export_statement
+      - kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            kind: import
 ---
 # docs/architecture.md, «Тесты»: тестам компонентов можно брать из src/app seed,
 # STORAGE_KEY и функции формата файла, но не src/domain.
@@ -59,10 +108,43 @@ note: docs/architecture.md, «Тесты»
 files:
   - src/components/**/*.test.tsx
 rule:
-  kind: import_statement
-  has:
-    field: source
-    regex: \.\./domain
+  any:
+    - kind: string
+    - kind: template_string
+  regex: \.\./domain
+  inside:
+    any:
+      - kind: import_statement
+      - kind: export_statement
+      - kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            kind: import
+---
+id: component-tests-no-domain-ts
+language: TypeScript
+severity: error
+message: "Тесты компонентов не импортируют src/domain"
+note: docs/architecture.md, «Тесты»
+files:
+  - src/components/**/*.test.ts
+rule:
+  any:
+    - kind: string
+    - kind: template_string
+  regex: \.\./domain
+  inside:
+    any:
+      - kind: import_statement
+      - kind: export_statement
+      - kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            kind: import
 ---
 # docs/architecture.md, «Компоненты обращаются к конфигурации только через слой приложения»:
 # компонент не читает localStorage (тестам проверять хранилище можно).
@@ -76,5 +158,24 @@ files:
 ignores:
   - src/components/**/*.test.tsx
 rule:
-  kind: identifier
+  any:
+    - kind: identifier
+    - kind: property_identifier
+    - kind: shorthand_property_identifier_pattern
+  regex: ^(localStorage|sessionStorage)$
+---
+id: components-no-storage-ts
+language: TypeScript
+severity: error
+message: "Компоненты не обращаются к хранилищу браузера: конфигурация приходит из useSimulator"
+note: docs/architecture.md, «Компоненты обращаются к конфигурации только через слой приложения»
+files:
+  - src/components/**/*.ts
+ignores:
+  - src/components/**/*.test.ts
+rule:
+  any:
+    - kind: identifier
+    - kind: property_identifier
+    - kind: shorthand_property_identifier_pattern
   regex: ^(localStorage|sessionStorage)$

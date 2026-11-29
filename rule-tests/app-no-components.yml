@@ -1,0 +1,9 @@
+id: app-no-components
+valid:
+  - 'import { calculateAccess } from "../domain/access";'
+  - 'const load = () => import("../domain/access");'
+invalid:
+  - 'import { App } from "../components/App";'
+  - 'export { App } from "../components/App";'
+  - 'const load = () => import("../components/App");'
+  - 'const load = () => import(`../components/App`);'

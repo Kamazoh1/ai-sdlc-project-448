@@ -1,0 +1,12 @@
+id: components-import-app-index
+valid:
+  - 'import { useSimulator } from "../app";'
+  - 'import type { Config } from "../app";'
+  - 'const load = () => import("../app");'
+invalid:
+  - 'import { calculateAccess } from "../domain/access";'
+  - 'import type { Config } from "../domain/model";'
+  - 'import { loadConfig } from "../app/storage";'
+  - 'export { calculateAccess } from "../domain/access";'
+  - 'const load = () => import("../domain/access");'
+  - 'const load = () => import(`../domain/access`);'
