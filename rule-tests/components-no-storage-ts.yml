@@ -1,0 +1,9 @@
+id: components-no-storage-ts
+valid:
+  - const { config } = useSimulator();
+invalid:
+  - 'const value = localStorage.getItem("key");'
+  - sessionStorage.clear();
+  - const storage = window.localStorage;
+  - const { localStorage } = window;
+  - 'const { localStorage: storage } = window;'

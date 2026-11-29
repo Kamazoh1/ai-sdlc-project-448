@@ -1,0 +1,11 @@
+id: domain-no-clock
+valid:
+  - 'const date = new Date("2020-01-01");'
+  - const date = new Date(Date.UTC(2020, 0, 1));
+  - "type Query = { at: Date };"
+invalid:
+  - const now = Date.now();
+  - const now = new Date();
+  - const now = new Date;
+  - const now = Date();
+  - const now = performance.now();

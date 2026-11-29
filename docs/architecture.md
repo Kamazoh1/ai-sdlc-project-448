@@ -36,10 +36,12 @@
 
 ## Проверки
 
-`make lint-arch` запускает ast-grep по `src` с правилами из каталога `rules`. Любое срабатывание завершает цель с ошибкой.
+`make lint-arch` сначала проверяет сами правила на примерах из `rule-tests`, затем запускает ast-grep по `src` с правилами из каталога `rules`. Ошибка в примере или срабатывание правила завершает цель с ошибкой.
+
+Для каждого правила в `rule-tests/<id>.yml` лежат допустимые (`valid`) и запрещённые (`invalid`) фрагменты. Новое правило или исправление пропуска начинается с примера. Примеры не проверяют пути `files` и `ignores`, поэтому при их изменении запускайте скан на временном файле с нарушением. Язык `TypeScript` в ast-grep не охватывает `.tsx`, а `Tsx` не охватывает `.ts`, поэтому у правил для компонентов есть пара с суффиксом `-ts`.
 
 | Файл | Что проверяет |
 | --- | --- |
-| `rules/layer-imports.yml` | Импорты идут только сверху вниз. Компоненты импортируют только `../app`, тесты компонентов — всё, кроме `src/domain`. Компоненты не обращаются к `localStorage` и `sessionStorage`. |
-| `rules/domain-purity.yml` | В `src/domain` нет `Date.now()`, `new Date()` без аргументов и обращений к `window`, `document`, `navigator` и хранилищам браузера. |
+| `rules/layer-imports.yml` | Импорты, включая динамический `import()`, идут только сверху вниз. Компоненты (`.ts` и `.tsx`) импортируют только `../app`, тесты компонентов — всё, кроме `src/domain`. Компоненты не обращаются к `localStorage` и `sessionStorage`. |
+| `rules/domain-purity.yml` | В `src/domain` нет `Date.now()`, `new Date()` и `new Date` без аргументов, `Date()`, `performance.now()` и обращений к `window`, `globalThis`, `self`, `document`, `navigator` и хранилищам браузера. |
 | `rules/no-network.yml` | В `src` нет `fetch`, `XMLHttpRequest`, `sendBeacon` и `WebSocket` (п. 1 `docs/security-requirements.md`). |

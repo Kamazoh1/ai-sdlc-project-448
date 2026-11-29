@@ -1,0 +1,9 @@
+id: no-network-tsx
+valid:
+  - const text = await file.text();
+invalid:
+  - 'fetch("/api");'
+  - 'window.fetch("/api");'
+  - const request = new XMLHttpRequest();
+  - 'navigator.sendBeacon("/api");'
+  - 'const socket = new WebSocket("wss://example.test");'

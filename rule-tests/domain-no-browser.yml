@@ -1,0 +1,9 @@
+id: domain-no-browser
+valid:
+  - const isActive = (at) => at !== undefined;
+invalid:
+  - const storage = window.localStorage;
+  - 'const value = localStorage.getItem("key");'
+  - const storage = globalThis.localStorage;
+  - const now = globalThis.Date.now();
+  - const storage = self.localStorage;

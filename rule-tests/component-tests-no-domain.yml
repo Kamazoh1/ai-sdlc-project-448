@@ -1,0 +1,8 @@
+id: component-tests-no-domain
+valid:
+  - 'import { seed } from "../app/seed";'
+  - 'import { STORAGE_KEY } from "../app/storage";'
+invalid:
+  - 'import { calculateAccess } from "../domain/access";'
+  - 'const load = () => import("../domain/access");'
+  - 'const load = () => import(`../domain/access`);'

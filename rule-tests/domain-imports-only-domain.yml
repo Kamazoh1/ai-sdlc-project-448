@@ -1,0 +1,11 @@
+id: domain-imports-only-domain
+valid:
+  - 'import type { Config } from "./model";'
+  - 'const load = () => import("./model");'
+invalid:
+  - 'import { useSimulator } from "../app";'
+  - 'export { seed } from "../app/seed";'
+  - 'import { App } from "../components/App";'
+  - 'const load = () => import("../app");'
+  - 'const load = () => import("../components/App");'
+  - 'const load = () => import(`../app`);'
