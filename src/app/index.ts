@@ -7,9 +7,19 @@ import {
   isRevocableAt,
   toLocalDateTime,
 } from "../domain/local-time";
-import type { Config, Interval, LocalDateTime, Subject } from "../domain/model";
+import type {
+  Config,
+  Group,
+  Interval,
+  LocalDateTime,
+  Permission,
+  Service,
+  Subject,
+  User,
+} from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
-import { addPermission, keepRevocations, removePermission, revokePermission } from "./permissions";
+import { planImport } from "./import-preview";
+import { addPermission, removePermission, revokePermission } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 
 export type {
@@ -34,8 +44,44 @@ export type GrantResult = "granted" | "exists" | "invalid-interval";
 export type GrantInterval = { startsAt: string; expiresAt: string };
 /** Итог отзыва: отозвано, момент не задан, момент не раньше окончания срока. */
 export type RevokeResult = "revoked" | "missing-moment" | "after-expiry";
-/** При успехе `keptRevocations` — число отзывов, сохранённых вопреки файлу. */
-export type ImportResult = { ok: true; keptRevocations: number } | { ok: false; errors: string[] };
+/** Итог проверки файла. При успехе открыт предпросмотр, конфигурация ещё не изменена. */
+export type ImportResult = { ok: true } | { ok: false; errors: string[] };
+
+/** Отзыв, сохранённый вопреки файлу. `fileRevokedAt` — момент из файла, если он там был. */
+export type KeptRevocation = { permission: Permission; fileRevokedAt?: LocalDateTime };
+
+/**
+ * Отличие разрешения в итоге импорта от текущей конфигурации или сохранённый вопреки файлу отзыв.
+ * `losesRevocation` — текущее разрешение отозвано, и этот отзыв не сохранится.
+ */
+export type PermissionDifference =
+  | { kind: "added"; after: Permission }
+  | { kind: "removed"; before: Permission; losesRevocation: boolean }
+  | { kind: "changed"; before: Permission; after: Permission; losesRevocation: boolean }
+  | ({ kind: "kept" } & KeptRevocation);
+
+/** Отличие записи, найденное по `id`. */
+export type RecordChange<T> =
+  | { kind: "added"; after: T }
+  | { kind: "removed"; before: T }
+  | { kind: "changed"; before: T; after: T };
+
+/** Отличие пользователя, группы или сервиса в итоге импорта от текущей конфигурации. */
+export type DirectoryDifference =
+  | ({ type: "user" } & RecordChange<User>)
+  | ({ type: "group" } & RecordChange<Group>)
+  | ({ type: "service" } & RecordChange<Service>);
+
+/**
+ * Что изменит подтверждение импорта. `before` и `after` — конфигурация до и после него: из них
+ * берутся названия, которые в файле могут быть другими.
+ */
+export type ImportPreview = {
+  before: Config;
+  after: Config;
+  permissions: PermissionDifference[];
+  directory: DirectoryDifference[];
+};
 
 export type Simulator = {
   config: Config;
@@ -66,11 +112,21 @@ export type Simulator = {
   ) => RevokeResult;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
+  /** Предпросмотр выбранного файла относительно текущей конфигурации; `null` — не открыт. */
+  importPreview: ImportPreview | null;
   /**
-   * Проверяет файл целиком. При ошибке конфигурация не меняется, при успехе заменяется и
-   * сохраняется. Отзывы совпавших записей текущей конфигурации остаются в силе.
+   * Проверяет файл целиком. При успехе открывает предпросмотр, при ошибке закрывает. Конфигурацию
+   * и хранилище не меняет: файл остаётся только в памяти.
    */
-  importJson: (text: string) => ImportResult;
+  openImport: (text: string) => ImportResult;
+  /**
+   * Применяет и сохраняет показанный результат и закрывает предпросмотр. Отзывы совпавших записей
+   * текущей конфигурации остаются в силе; возвращает число тех, что сохранены вопреки файлу.
+   * `null` — предпросмотр не открыт, ничего не изменилось.
+   */
+  confirmImport: () => number | null;
+  /** Закрывает предпросмотр. Конфигурация не меняется. */
+  cancelImport: () => void;
 };
 
 /** Местная строка в `Date`. Вызывается только для строки, прошедшей `isLocalDateTime`. */
@@ -102,8 +158,10 @@ const isValidInterval = (interval: Interval): boolean =>
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (): Simulator => {
   const [config, setConfig] = useState<Config>(() => loadConfig(window.localStorage));
-  // Файл импорта читается асинхронно, и к концу чтения `config` из замыкания может устареть.
+  // Подтверждение сверяет отзывы с последней конфигурацией, а не с `config` из замыкания.
   const latestConfig = useRef(config);
+  // Проверенный файл, а не готовый результат: результат зависит от текущей конфигурации.
+  const [pendingImport, setPendingImport] = useState<Config | null>(null);
   const [defaultEvaluationTime] = useState<LocalDateTime>(() => toLocalDateTime(new Date()));
 
   const replace = (next: Config): void => {
@@ -152,17 +210,21 @@ export const useSimulator = (): Simulator => {
       return "revoked";
     },
     exportJson: () => exportConfig(config),
-    importJson: (text) => {
+    importPreview: pendingImport === null ? null : planImport(config, pendingImport).preview,
+    openImport: (text) => {
       const result = parseConfigFile(text);
-      if (!result.ok) {
-        return result;
-      }
-      const { config: next, keptRevocations } = keepRevocations(
-        latestConfig.current,
-        result.config,
-      );
-      replace(next);
-      return { ok: true, keptRevocations };
+      setPendingImport(result.ok ? result.config : null);
+      return result.ok ? { ok: true } : result;
     },
+    confirmImport: () => {
+      if (pendingImport === null) {
+        return null;
+      }
+      const { config: next, preview } = planImport(latestConfig.current, pendingImport);
+      replace(next);
+      setPendingImport(null);
+      return preview.permissions.filter(({ kind }) => kind === "kept").length;
+    },
+    cancelImport: () => setPendingImport(null),
   };
 };

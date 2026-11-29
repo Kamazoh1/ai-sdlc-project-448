@@ -30,7 +30,10 @@ export const App = () => {
     removePermission,
     revokePermission,
     exportJson,
-    importJson,
+    importPreview,
+    openImport,
+    confirmImport,
+    cancelImport,
   } = useSimulator();
   const [groupId, setGroupId] = useState("");
   const [userId, setUserId] = useState("");
@@ -153,7 +156,13 @@ export const App = () => {
           onRemove={removePermission}
           onRevoke={revokePermission}
         />
-        <ConfigTransfer exportJson={exportJson} onImport={importJson} />
+        <ConfigTransfer
+          exportJson={exportJson}
+          preview={importPreview}
+          onOpenImport={openImport}
+          onConfirmImport={confirmImport}
+          onCancelImport={cancelImport}
+        />
       </Stack>
     </Container>
   );

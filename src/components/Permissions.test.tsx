@@ -25,6 +25,12 @@ const upload = async (text: string) => {
   await userEvent.setup().upload(screen.getByTestId("import-input"), file);
 };
 
+/** Загружает корректный файл и подтверждает импорт в предпросмотре. */
+const applyImport = async (text: string) => {
+  await upload(text);
+  await userEvent.setup().click(await screen.findByTestId("import-confirm"));
+};
+
 describe("редактирование разрешений", () => {
   it("показывает все разрешения конфигурации", () => {
     renderApp();
@@ -86,7 +92,7 @@ describe("импорт конфигурации", () => {
 
   it("заменяет конфигурацию целиком и сохраняет её в браузере", async () => {
     renderApp();
-    await upload(exportConfig(imported));
+    await applyImport(exportConfig(imported));
     await screen.findByTestId("import-status");
 
     const items = screen.getAllByTestId(/^permission-item-/);
@@ -114,6 +120,10 @@ describe("импорт конфигурации", () => {
     await screen.findByTestId("import-error");
     await upload(exportConfig(imported));
 
+    expect(await screen.findByTestId("import-preview")).toBeInTheDocument();
+    expect(screen.queryByTestId("import-error")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("import-status")).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId("import-confirm"));
     await screen.findByTestId("import-status");
     expect(screen.queryByTestId("import-error")).not.toBeInTheDocument();
   });
@@ -393,7 +403,7 @@ describe("импорт файлов с интервалами и без них",
         serviceId,
       })),
     };
-    await upload(JSON.stringify(legacy));
+    await applyImport(JSON.stringify(legacy));
 
     expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
     await pickAccess("Анна Белова", "Учёт");
@@ -618,7 +628,7 @@ describe("импорт файлов с отзывом и без него", () =>
         serviceId,
       })),
     };
-    await upload(JSON.stringify(legacy));
+    await applyImport(JSON.stringify(legacy));
 
     expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
     expect(screen.queryAllByTestId(/^permission-revoke-/)).toHaveLength(0);
@@ -654,7 +664,7 @@ describe("импорт файлов с отзывом и без него", () =>
     await revokeP6();
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
 
-    await upload(savedFile);
+    await applyImport(savedFile);
     expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
 
     expect(screen.getByTestId("evaluation-time")).toHaveValue("2026-03-10T12:00");
@@ -669,7 +679,7 @@ describe("импорт файлов с отзывом и без него", () =>
   it("оставляет доступ при импорте того же файла без отзыва", async () => {
     const savedFile = await grantAndDownload();
 
-    await upload(savedFile);
+    await applyImport(savedFile);
     await screen.findByTestId("import-status");
 
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
@@ -680,9 +690,13 @@ describe("импорт файлов с отзывом и без него", () =>
     const savedFile = await grantAndDownload();
     await revokeP6();
     await userEvent.setup().click(screen.getByTestId("permission-remove-p6"));
+    await upload(savedFile);
+
+    expect(await screen.findByTestId("import-preview-added-p6")).toBeInTheDocument();
+    expect(screen.queryByTestId("import-preview-kept-p6")).not.toBeInTheDocument();
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
 
-    await upload(savedFile);
+    await userEvent.setup().click(screen.getByTestId("import-confirm"));
     await screen.findByTestId("import-status");
 
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
@@ -700,6 +714,8 @@ describe("импорт файлов с отзывом и без него", () =>
 
     await revokeP6();
     finishReading(savedFile);
+    expect(await screen.findByTestId("import-preview-kept-p6")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId("import-confirm"));
     await screen.findByTestId("import-status");
 
     expect(savedPermissions().at(-1).revokedAt).toBe("2026-03-08T12:00");
@@ -709,7 +725,7 @@ describe("импорт файлов с отзывом и без него", () =>
   it("показывает число сохранённых отзывов", async () => {
     const savedFile = await grantAndDownload();
     await revokeP6();
-    await upload(savedFile);
+    await applyImport(savedFile);
 
     expect(await screen.findByTestId("import-status")).toHaveTextContent(/^Конфигурация заменена$/);
     expect(screen.getByTestId("import-kept-revocations")).toHaveTextContent(
@@ -720,10 +736,10 @@ describe("импорт файлов с отзывом и без него", () =>
   it("убирает число сохранённых отзывов, когда сохранять нечего", async () => {
     const savedFile = await grantAndDownload();
     await revokeP6();
-    await upload(savedFile);
+    await applyImport(savedFile);
     await screen.findByTestId("import-kept-revocations");
 
-    await upload(downloadExport());
+    await applyImport(downloadExport());
     await waitFor(() =>
       expect(screen.queryByTestId("import-kept-revocations")).not.toBeInTheDocument(),
     );
@@ -733,7 +749,7 @@ describe("импорт файлов с отзывом и без него", () =>
   it("убирает число сохранённых отзывов после отвергнутого файла", async () => {
     const savedFile = await grantAndDownload();
     await revokeP6();
-    await upload(savedFile);
+    await applyImport(savedFile);
     await screen.findByTestId("import-kept-revocations");
     const saved = localStorage.getItem(STORAGE_KEY);
 
