@@ -2,7 +2,7 @@
 
 - Статус: принято
 - Дата: 2026-11-29
-- Изменение: `openspec/changes/access-explanation`
+- Изменение: `openspec/changes/archive/2026-11-29-access-explanation`
 
 ## Контекст
 
@@ -48,5 +48,5 @@
 
 ## Где закреплено
 
-- Требования: `openspec/changes/access-explanation/specs/access-calculation/spec.md` (порядок статусов), `access-check-screen/spec.md` (статусы на экране) и `config-import/spec.md` (файлы прежнего формата).
-- Как это реализуется: `openspec/changes/access-explanation/design.md`.
+- Требования: `openspec/changes/archive/2026-11-29-access-explanation/specs/access-calculation/spec.md` (порядок статусов), `access-check-screen/spec.md` (статусы на экране) и `config-import/spec.md` (файлы прежнего формата).
+- Как это реализуется: `openspec/changes/archive/2026-11-29-access-explanation/design.md`.
