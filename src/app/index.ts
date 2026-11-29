@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { calculateAccess } from "../domain/access";
-import type { AccessResult } from "../domain/access";
+import { calculateAccess, explainAccess } from "../domain/access";
+import type { AccessQuery, AccessResult, ExplanationItem } from "../domain/access";
 import {
   isLocalDateTime,
   isOrderedInterval,
@@ -12,7 +12,12 @@ import { exportConfig, parseConfigFile } from "./config-file";
 import { addPermission, removePermission, revokePermission } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 
-export type { AccessResult, AccessSource } from "../domain/access";
+export type {
+  AccessResult,
+  AccessSource,
+  ExplanationItem,
+  PermissionStatus,
+} from "../domain/access";
 export type {
   Config,
   Group,
@@ -37,6 +42,15 @@ export type Simulator = {
   defaultEvaluationTime: LocalDateTime;
   /** Расчёт на момент из поля `ГГГГ-ММ-ДДTЧЧ:ММ`. `null`, если момент не задан или неверного вида. */
   checkAccess: (userId: string, serviceId: string, evaluationTime: string) => AccessResult | null;
+  /**
+   * Все разрешения пары и их статусы на тот же момент, что у `checkAccess`. Пустой список — у пары
+   * нет разрешений, `null` — момент не задан или неверного вида.
+   */
+  explainAccess: (
+    userId: string,
+    serviceId: string,
+    evaluationTime: string,
+  ) => ExplanationItem[] | null;
   grantPermission: (subject: Subject, serviceId: string, interval: GrantInterval) => GrantResult;
   /** Удаляет запись разрешения целиком. */
   removePermission: (permissionId: string) => void;
@@ -63,6 +77,12 @@ const fromLocalDateTime = (value: LocalDateTime): Date => {
   return new Date(year, month - 1, day, hours, minutes);
 };
 
+/** Запрос к расчёту на момент из поля; `null`, если момент не задан или неверного вида. */
+const toQuery = (userId: string, serviceId: string, evaluationTime: string): AccessQuery | null =>
+  isLocalDateTime(evaluationTime)
+    ? { userId, serviceId, at: fromLocalDateTime(evaluationTime) }
+    : null;
+
 /** Пустое поле формы — границы нет. */
 const toInterval = ({ startsAt, expiresAt }: GrantInterval): Interval => ({
   ...(startsAt === "" ? {} : { startsAt }),
@@ -88,10 +108,14 @@ export const useSimulator = (): Simulator => {
   return {
     config,
     defaultEvaluationTime,
-    checkAccess: (userId, serviceId, evaluationTime) =>
-      isLocalDateTime(evaluationTime)
-        ? calculateAccess(config, { userId, serviceId, at: fromLocalDateTime(evaluationTime) })
-        : null,
+    checkAccess: (userId, serviceId, evaluationTime) => {
+      const query = toQuery(userId, serviceId, evaluationTime);
+      return query === null ? null : calculateAccess(config, query);
+    },
+    explainAccess: (userId, serviceId, evaluationTime) => {
+      const query = toQuery(userId, serviceId, evaluationTime);
+      return query === null ? null : explainAccess(config, query);
+    },
     grantPermission: (subject, serviceId, formInterval) => {
       const interval = toInterval(formInterval);
       if (!isValidInterval(interval)) {

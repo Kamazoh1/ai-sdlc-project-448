@@ -1,5 +1,5 @@
-import { isEffectiveAt, toLocalDateTime } from "./local-time";
-import type { Config } from "./model";
+import { toLocalDateTime } from "./local-time";
+import type { Config, LocalDateTime, Permission } from "./model";
 
 export type AccessQuery = {
   userId: string;
@@ -14,24 +14,62 @@ export type AccessSource =
 
 export type AccessResult = { granted: boolean; sources: AccessSource[] };
 
-export const calculateAccess = (config: Config, query: AccessQuery): AccessResult => {
+/** Состояние разрешения на момент расчёта. */
+export type PermissionStatus = "active" | "pending" | "expired" | "revoked";
+
+/** Статус разрешения в момент по порядку правил из docs/adr/0003-access-explanation.md. */
+const permissionStatusAt = (
+  { startsAt, expiresAt, revokedAt }: Pick<Permission, "startsAt" | "expiresAt" | "revokedAt">,
+  moment: LocalDateTime,
+): PermissionStatus => {
+  if (expiresAt !== undefined && moment >= expiresAt) {
+    return "expired";
+  }
+  if (revokedAt !== undefined && moment >= revokedAt) {
+    return "revoked";
+  }
+  if (startsAt !== undefined && moment < startsAt) {
+    return "pending";
+  }
+  return "active";
+};
+
+/** Разрешение, которое относится к паре «сотрудник — сервис», и его статус на момент расчёта. */
+export type ExplanationItem = { source: AccessSource; status: PermissionStatus };
+
+/** Все разрешения пары в любом состоянии: сначала прямые, затем групповые в порядке конфигурации. */
+export const explainAccess = (config: Config, query: AccessQuery): ExplanationItem[] => {
   const user = config.users.find((candidate) => candidate.id === query.userId);
   const groupIds = user?.groupIds ?? [];
   // Границы минутные, поэтому момент сравнивается с ними местным временем до минуты.
   const moment = toLocalDateTime(query.at);
-  const forService = config.permissions.filter(
-    (permission) => permission.serviceId === query.serviceId && isEffectiveAt(permission, moment),
-  );
+  const explain = (permission: Permission, source: AccessSource): ExplanationItem => ({
+    source,
+    status: permissionStatusAt(permission, moment),
+  });
+  const forService = config.permissions.filter(({ serviceId }) => serviceId === query.serviceId);
 
-  const direct: AccessSource[] = forService
+  const direct = forService
     .filter(({ subject }) => subject.type === "user" && subject.id === query.userId)
-    .map(({ id }) => ({ kind: "direct", permissionId: id }));
-  const viaGroups: AccessSource[] = forService
+    .map((permission) => explain(permission, { kind: "direct", permissionId: permission.id }));
+  const viaGroups = forService
     .filter(({ subject }) => subject.type === "group" && groupIds.includes(subject.id))
-    .map(({ id, subject }) => ({ kind: "group", permissionId: id, groupId: subject.id }));
+    .map((permission) =>
+      explain(permission, {
+        kind: "group",
+        permissionId: permission.id,
+        groupId: permission.subject.id,
+      }),
+    );
 
-  // Прямые источники идут первыми, групповые следуют в порядке разрешений.
-  const sources = [...direct, ...viaGroups];
+  return [...direct, ...viaGroups];
+};
+
+/** Доступ держится на действующих записях объяснения, поэтому ответ и объяснение не расходятся. */
+export const calculateAccess = (config: Config, query: AccessQuery): AccessResult => {
+  const sources = explainAccess(config, query)
+    .filter(({ status }) => status === "active")
+    .map(({ source }) => source);
 
   return { granted: sources.length > 0, sources };
 };

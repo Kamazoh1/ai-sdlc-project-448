@@ -1,7 +1,7 @@
 import { Container, List, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
 import { useSimulator } from "../app";
-import type { AccessSource, Config } from "../app";
+import type { AccessSource, Config, PermissionStatus } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
 
@@ -13,11 +13,19 @@ const describeSource = (source: AccessSource, config: Config): string => {
   return `Группа «${group?.name ?? source.groupId}»`;
 };
 
+const statusLabels: Record<PermissionStatus, string> = {
+  active: "действует",
+  pending: "ещё не началось",
+  expired: "истекло",
+  revoked: "отозвано",
+};
+
 export const App = () => {
   const {
     config,
     defaultEvaluationTime,
     checkAccess,
+    explainAccess,
     grantPermission,
     removePermission,
     revokePermission,
@@ -29,9 +37,19 @@ export const App = () => {
   const [serviceId, setServiceId] = useState("");
   const [evaluationTime, setEvaluationTime] = useState(defaultEvaluationTime);
 
-  const selected = userId !== "" && serviceId !== "";
+  // После импорта выбранной группы может не быть, тогда фильтр работает как «Все группы».
+  const activeGroupId = config.groups.some(({ id }) => id === groupId) ? groupId : "";
+  const visibleUsers =
+    activeGroupId === ""
+      ? config.users
+      : config.users.filter((user) => user.groupIds.includes(activeGroupId));
+  // После импорта выбранной записи может не быть в показанном списке, тогда она не выбрана.
+  const selected =
+    visibleUsers.some(({ id }) => id === userId) &&
+    config.services.some(({ id }) => id === serviceId);
   // null от checkAccess — момент расчёта не задан.
   const result = selected ? checkAccess(userId, serviceId, evaluationTime) : null;
+  const explanation = selected ? explainAccess(userId, serviceId, evaluationTime) : null;
   const answer = !selected
     ? "Выберите сотрудника и сервис"
     : result === null
@@ -39,8 +57,6 @@ export const App = () => {
       : result.granted
         ? "Доступ есть"
         : "Доступа нет";
-  const visibleUsers =
-    groupId === "" ? config.users : config.users.filter((user) => user.groupIds.includes(groupId));
 
   // Выбор «Все группы» сотрудника не трогает; выбор группы сбрасывает того, кто в неё не входит.
   const selectGroup = (nextGroupId: string) => {
@@ -58,7 +74,7 @@ export const App = () => {
         <NativeSelect
           label="Группа"
           data-testid="group-filter"
-          value={groupId}
+          value={activeGroupId}
           onChange={(event) => selectGroup(event.currentTarget.value)}
           data={[
             { value: "", label: "Все группы" },
@@ -102,6 +118,32 @@ export const App = () => {
                 <List.Item key={source.permissionId}>{describeSource(source, config)}</List.Item>
               ))}
             </List>
+          )}
+          {selected && (
+            <>
+              <Title order={2} size="h4" mt="md">
+                Объяснение
+              </Title>
+              <div data-testid="access-explanation">
+                {explanation === null ? (
+                  <Text>Укажите момент расчёта</Text>
+                ) : explanation.length === 0 ? (
+                  <Text>Разрешений для этой пары нет</Text>
+                ) : (
+                  <List>
+                    {explanation.map(({ source, status }) => (
+                      <List.Item
+                        key={source.permissionId}
+                        data-testid={`explanation-item-${source.permissionId}`}
+                        data-status={status}
+                      >
+                        {`${describeSource(source, config)} — ${statusLabels[status]}`}
+                      </List.Item>
+                    ))}
+                  </List>
+                )}
+              </div>
+            </>
           )}
         </Paper>
         <PermissionsPanel

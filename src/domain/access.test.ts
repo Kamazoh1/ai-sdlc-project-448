@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateAccess } from "./access";
+import { calculateAccess, explainAccess } from "./access";
 import type { Config } from "./model";
 
 const config: Config = {
@@ -285,5 +285,175 @@ describe("calculateAccess с досрочным отзывом", () => {
       { kind: "group", permissionId: "t1", groupId: "support" },
     ]);
     expect(borisAt(new Date(2026, 2, 6, 12, 0)).granted).toBe(false);
+  });
+});
+
+describe("explainAccess", () => {
+  const withPermissions = (...permissions: Config["permissions"]): Config => ({
+    ...config,
+    permissions,
+  });
+  const temporary = {
+    id: "t1",
+    subject: { type: "user", id: "vera" },
+    serviceId: "ledger",
+    startsAt: "2026-03-01T09:00",
+    expiresAt: "2026-03-15T18:00",
+  } as const;
+
+  it("перечисляет прямое и групповое разрешения в любом состоянии, прямое первым", () => {
+    const target = withPermissions(
+      { id: "p2", subject: { type: "group", id: "accounting" }, serviceId: "ledger" },
+      { ...temporary, subject: { type: "user", id: "anna" } },
+    );
+
+    expect(
+      explainAccess(target, {
+        userId: "anna",
+        serviceId: "ledger",
+        at: new Date(2026, 3, 1, 12, 0),
+      }),
+    ).toEqual([
+      { source: { kind: "direct", permissionId: "t1" }, status: "expired" },
+      {
+        source: { kind: "group", permissionId: "p2", groupId: "accounting" },
+        status: "active",
+      },
+    ]);
+  });
+
+  it("для пары без разрешений возвращает пустое объяснение", () => {
+    const target = withPermissions(
+      { id: "p1", subject: { type: "user", id: "boris" }, serviceId: "ledger" },
+      { id: "p2", subject: { type: "group", id: "accounting" }, serviceId: "ledger" },
+      { id: "p3", subject: { type: "user", id: "vera" }, serviceId: "mail" },
+    );
+
+    expect(explainAccess(target, { userId: "vera", serviceId: "ledger", at })).toEqual([]);
+  });
+
+  const veraStatuses = (target: Config, ...moments: Date[]) =>
+    moments.map((moment) =>
+      explainAccess(target, { userId: "vera", serviceId: "ledger", at: moment }).map(
+        ({ source, status }) => [source.permissionId, status],
+      ),
+    );
+
+  it("меняет статус ровно на границах срока", () => {
+    expect(
+      veraStatuses(
+        withPermissions(temporary),
+        new Date(2026, 2, 1, 8, 59),
+        new Date(2026, 2, 1, 9, 0),
+        new Date(2026, 2, 15, 17, 59),
+        new Date(2026, 2, 15, 18, 0),
+      ),
+    ).toEqual([[["t1", "pending"]], [["t1", "active"]], [["t1", "active"]], [["t1", "expired"]]]);
+  });
+
+  it("после отзыва внутри срока считает разрешение отозванным до окончания срока", () => {
+    expect(
+      veraStatuses(
+        withPermissions({ ...temporary, revokedAt: "2026-03-05T12:00" }),
+        new Date(2026, 1, 28, 12, 0),
+        new Date(2026, 2, 5, 11, 59),
+        new Date(2026, 2, 5, 12, 0),
+        new Date(2026, 2, 15, 17, 59),
+        new Date(2026, 2, 15, 18, 0),
+      ),
+    ).toEqual([
+      [["t1", "pending"]],
+      [["t1", "active"]],
+      [["t1", "revoked"]],
+      [["t1", "revoked"]],
+      [["t1", "expired"]],
+    ]);
+  });
+
+  it("при отзыве раньше начала срока называет разрешение отозванным, а не ещё не начавшимся", () => {
+    expect(
+      veraStatuses(
+        withPermissions({ ...temporary, revokedAt: "2026-02-20T09:00" }),
+        new Date(2026, 1, 20, 8, 59),
+        new Date(2026, 1, 20, 9, 0),
+        new Date(2026, 2, 10, 12, 0),
+        new Date(2026, 2, 15, 18, 0),
+      ),
+    ).toEqual([[["t1", "pending"]], [["t1", "revoked"]], [["t1", "revoked"]], [["t1", "expired"]]]);
+  });
+
+  it("без окончания срока оставляет отозванное разрешение отозванным", () => {
+    const { expiresAt: _, ...withoutExpiry } = temporary;
+
+    expect(
+      veraStatuses(
+        withPermissions({ ...withoutExpiry, revokedAt: "2026-03-05T12:00" }),
+        new Date(2026, 2, 5, 11, 59),
+        new Date(2040, 0, 1, 0, 0),
+      ),
+    ).toEqual([[["t1", "active"]], [["t1", "revoked"]]]);
+  });
+
+  it("оставляет отозванное разрешение группы в объяснении её участника", () => {
+    const target = withPermissions({
+      ...temporary,
+      subject: { type: "group", id: "support" },
+      revokedAt: "2026-03-05T12:00",
+    });
+
+    expect(
+      explainAccess(target, {
+        userId: "boris",
+        serviceId: "ledger",
+        at: new Date(2026, 2, 10, 12, 0),
+      }),
+    ).toEqual([
+      { source: { kind: "group", permissionId: "t1", groupId: "support" }, status: "revoked" },
+    ]);
+  });
+
+  it("считает постоянное разрешение действующим на любой момент", () => {
+    const statusesAt = (moment: Date) =>
+      explainAccess(config, { userId: "boris", serviceId: "ledger", at: moment });
+
+    for (const moment of [new Date(2000, 0, 1, 0, 0), new Date(2099, 11, 31, 23, 59)]) {
+      expect(statusesAt(moment)).toEqual([
+        { source: { kind: "direct", permissionId: "p1" }, status: "active" },
+      ]);
+    }
+  });
+
+  it("действующие записи объяснения совпадают с источниками доступа на каждый момент", () => {
+    const target = withPermissions(
+      {
+        ...temporary,
+        subject: { type: "user", id: "anna" },
+        revokedAt: "2026-03-05T12:00",
+      },
+      {
+        id: "t2",
+        subject: { type: "group", id: "accounting" },
+        serviceId: "ledger",
+        startsAt: "2026-03-03T09:00",
+        expiresAt: "2026-03-10T18:00",
+      },
+    );
+    const direct = { kind: "direct", permissionId: "t1" };
+    const viaGroup = { kind: "group", permissionId: "t2", groupId: "accounting" };
+    const expected = [
+      { at: new Date(2026, 1, 28, 12, 0), granted: false, sources: [] },
+      { at: new Date(2026, 2, 2, 12, 0), granted: true, sources: [direct] },
+      { at: new Date(2026, 2, 4, 12, 0), granted: true, sources: [direct, viaGroup] },
+      { at: new Date(2026, 2, 6, 12, 0), granted: true, sources: [viaGroup] },
+      { at: new Date(2026, 2, 12, 12, 0), granted: false, sources: [] },
+    ];
+
+    for (const { at: moment, granted, sources } of expected) {
+      const query = { userId: "anna", serviceId: "ledger", at: moment };
+      const active = explainAccess(target, query).filter(({ status }) => status === "active");
+
+      expect(active.map(({ source }) => source)).toEqual(sources);
+      expect(calculateAccess(target, query)).toEqual({ granted, sources });
+    }
   });
 });
