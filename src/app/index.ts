@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { calculateAccess, explainAccess } from "../domain/access";
 import type { AccessQuery, AccessResult, ExplanationItem } from "../domain/access";
 import {
@@ -9,7 +9,7 @@ import {
 } from "../domain/local-time";
 import type { Config, Interval, LocalDateTime, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
-import { addPermission, removePermission, revokePermission } from "./permissions";
+import { addPermission, keepRevocations, removePermission, revokePermission } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 
 export type {
@@ -34,7 +34,8 @@ export type GrantResult = "granted" | "exists" | "invalid-interval";
 export type GrantInterval = { startsAt: string; expiresAt: string };
 /** Итог отзыва: отозвано, момент не задан, момент не раньше окончания срока. */
 export type RevokeResult = "revoked" | "missing-moment" | "after-expiry";
-export type ImportResult = { ok: true } | { ok: false; errors: string[] };
+/** При успехе `keptRevocations` — число отзывов, сохранённых вопреки файлу. */
+export type ImportResult = { ok: true; keptRevocations: number } | { ok: false; errors: string[] };
 
 export type Simulator = {
   config: Config;
@@ -65,7 +66,10 @@ export type Simulator = {
   ) => RevokeResult;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
-  /** Проверяет файл целиком. При ошибке конфигурация не меняется, при успехе заменяется и сохраняется. */
+  /**
+   * Проверяет файл целиком. При ошибке конфигурация не меняется, при успехе заменяется и
+   * сохраняется. Отзывы совпавших записей текущей конфигурации остаются в силе.
+   */
   importJson: (text: string) => ImportResult;
 };
 
@@ -98,9 +102,12 @@ const isValidInterval = (interval: Interval): boolean =>
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (): Simulator => {
   const [config, setConfig] = useState<Config>(() => loadConfig(window.localStorage));
+  // Файл импорта читается асинхронно, и к концу чтения `config` из замыкания может устареть.
+  const latestConfig = useRef(config);
   const [defaultEvaluationTime] = useState<LocalDateTime>(() => toLocalDateTime(new Date()));
 
   const replace = (next: Config): void => {
+    latestConfig.current = next;
     setConfig(next);
     saveConfig(window.localStorage, next);
   };
@@ -150,8 +157,12 @@ export const useSimulator = (): Simulator => {
       if (!result.ok) {
         return result;
       }
-      replace(result.config);
-      return { ok: true };
+      const { config: next, keptRevocations } = keepRevocations(
+        latestConfig.current,
+        result.config,
+      );
+      replace(next);
+      return { ok: true, keptRevocations };
     },
   };
 };

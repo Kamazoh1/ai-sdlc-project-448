@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calculateAccess } from "../domain/access";
-import { addPermission, removePermission, revokePermission } from "./permissions";
+import { addPermission, keepRevocations, removePermission, revokePermission } from "./permissions";
 import { seedConfig } from "./seed";
 
 const accessOf = (config: typeof seedConfig, userId: string, serviceId: string) =>
@@ -159,5 +159,67 @@ describe("досрочный отзыв разрешения", () => {
     expect(next.permissions).toHaveLength(7);
     expect(next.permissions[5]).toEqual(revoked.permissions[5]);
     expect(next.permissions[6]).toEqual({ id: "p7", subject: vera, serviceId: "ledger", ...march });
+  });
+});
+
+describe("сохранение отзывов при импорте", () => {
+  const vera = { type: "user", id: "vera" } as const;
+  const march = { startsAt: "2026-03-01T09:00", expiresAt: "2026-03-15T18:00" };
+  const beforeRevoke = addPermission(seedConfig, vera, "ledger", march);
+  const current = revokePermission(beforeRevoke, "p6", "2026-03-08T12:00");
+
+  it("не переносит отзыв на другое разрешение", () => {
+    const original = beforeRevoke.permissions[5];
+    const { startsAt, expiresAt } = march;
+    const others: typeof seedConfig.permissions = [
+      { ...original, subject: { type: "user", id: "boris" } },
+      { ...original, subject: { type: "group", id: "vera" } },
+      { ...original, serviceId: "mail" },
+      { ...original, startsAt: "2026-03-02T09:00" },
+      { ...original, expiresAt: "2026-03-07T18:00" },
+      { id: "p6", subject: vera, serviceId: "ledger", startsAt },
+      { id: "p6", subject: vera, serviceId: "ledger", expiresAt },
+      { id: "p6", subject: vera, serviceId: "ledger" },
+      { ...original, id: "p7" },
+    ];
+
+    for (const other of others) {
+      const imported = { ...seedConfig, permissions: [other] };
+      expect(keepRevocations(current, imported).config).toEqual(imported);
+    }
+  });
+
+  it("сохраняет текущий момент отзыва, даже если в файле другой, и не меняет остальное", () => {
+    const { permissions } = beforeRevoke;
+    for (const revokedAt of ["2026-03-05T12:00", "2026-03-12T12:00"]) {
+      const imported = { ...beforeRevoke, permissions: [{ ...permissions[5], revokedAt }] };
+      const next = keepRevocations(current, imported).config;
+
+      expect(next.permissions).toEqual([{ ...permissions[5], revokedAt: "2026-03-08T12:00" }]);
+    }
+    const next = keepRevocations(current, beforeRevoke).config;
+    expect(next.permissions.slice(0, 5)).toEqual(seedConfig.permissions);
+  });
+
+  it("берёт отзыв из файла, если в текущей конфигурации запись не отозвана", () => {
+    expect(keepRevocations(beforeRevoke, current).config).toEqual(current);
+  });
+
+  it("считает только отзывы, которых в файле нет или у которых другой момент", () => {
+    const term = { subject: vera, serviceId: "ledger", ...march };
+    const revokedAt = "2026-03-08T12:00";
+    const revoked = ["t1", "t2", "t3"].map((id) => ({ id, ...term, revokedAt }));
+    const imported = [
+      { id: "t1", ...term },
+      { id: "t2", ...term, revokedAt: "2026-03-05T12:00" },
+      { id: "t3", ...term, revokedAt },
+    ];
+
+    expect(
+      keepRevocations(
+        { ...seedConfig, permissions: revoked },
+        { ...seedConfig, permissions: imported },
+      ),
+    ).toEqual({ config: { ...seedConfig, permissions: revoked }, keptRevocations: 2 });
   });
 });

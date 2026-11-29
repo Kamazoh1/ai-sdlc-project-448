@@ -1,7 +1,16 @@
-import type { Config, Interval, LocalDateTime, Subject } from "../domain/model";
+import type { Config, Interval, LocalDateTime, Permission, Subject } from "../domain/model";
 
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
+
+type Terms = Pick<Permission, "subject" | "serviceId" | "startsAt" | "expiresAt">;
+
+/** Те же субъект, сервис и границы. Отсутствие границы равно только отсутствию. */
+const sameTerms = (left: Terms, right: Terms): boolean =>
+  sameSubject(left.subject, right.subject) &&
+  left.serviceId === right.serviceId &&
+  left.startsAt === right.startsAt &&
+  left.expiresAt === right.expiresAt;
 
 const nextPermissionId = (config: Config): string => {
   const taken = new Set(config.permissions.map(({ id }) => id));
@@ -26,10 +35,7 @@ export const addPermission = (
   const exists = config.permissions.some(
     (permission) =>
       permission.revokedAt === undefined &&
-      sameSubject(permission.subject, subject) &&
-      permission.serviceId === serviceId &&
-      permission.startsAt === startsAt &&
-      permission.expiresAt === expiresAt,
+      sameTerms(permission, { subject, serviceId, startsAt, expiresAt }),
   );
   if (exists) {
     return config;
@@ -77,4 +83,32 @@ export const revokePermission = (
       permission === target ? { ...permission, revokedAt } : permission,
     ),
   };
+};
+
+/**
+ * Переносит отзывы текущей конфигурации в импортированную: отзыв необратим
+ * (docs/adr/0002-early-revoke.md, решение 6), и файл, сохранённый до отзыва, его не отменяет.
+ * Та же запись — совпали идентификатор, субъект, сервис и границы: один и тот же идентификатор в
+ * другом файле может быть у другого разрешения. Остальное берётся из файла. `keptRevocations` —
+ * число записей, у которых отзыва в файле не было или он был с другим моментом.
+ */
+export const keepRevocations = (
+  current: Config,
+  imported: Config,
+): { config: Config; keptRevocations: number } => {
+  let keptRevocations = 0;
+  const permissions = imported.permissions.map((permission) => {
+    const revoked = current.permissions.find(
+      (candidate) =>
+        candidate.revokedAt !== undefined &&
+        candidate.id === permission.id &&
+        sameTerms(candidate, permission),
+    );
+    if (revoked === undefined || revoked.revokedAt === permission.revokedAt) {
+      return permission;
+    }
+    keptRevocations += 1;
+    return { ...permission, revokedAt: revoked.revokedAt };
+  });
+  return { config: { ...imported, permissions }, keptRevocations };
 };

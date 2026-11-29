@@ -10,6 +10,7 @@ type Props = {
 export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
   const [errors, setErrors] = useState<string[]>([]);
   const [imported, setImported] = useState(false);
+  const [keptRevocations, setKeptRevocations] = useState(0);
 
   const handleFile = async (file: File | undefined) => {
     if (!file) {
@@ -17,6 +18,7 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
     }
     const result = onImport(await file.text());
     setImported(result.ok);
+    setKeptRevocations(result.ok ? result.keptRevocations : 0);
     setErrors(result.ok ? [] : result.errors);
   };
 
@@ -48,6 +50,11 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
           />
         </Group>
         {imported && <Text data-testid="import-status">Конфигурация заменена</Text>}
+        {keptRevocations > 0 && (
+          <Text data-testid="import-kept-revocations">
+            {`Сохранено отзывов: ${keptRevocations}`}
+          </Text>
+        )}
         {errors.length > 0 && (
           <Alert
             color="red"
